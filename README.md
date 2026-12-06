@@ -48,6 +48,7 @@ Needs Linux x86-64 (WSL2 works), Python 3 with Pillow and fontTools, a C compile
 ./build.sh                 # app/build/gener8.fwsc
 ./build.sh --host          # the host simulator
 tests/run_tests.sh         # host tests: the engine core, then the app in the simulator
+./test-local.sh            # build, then play it live in fm1-emu's fm1-live (--help for options)
 ```
 
 `GOLDEN_UPDATE=1 tests/run_tests.sh` rewrites `tests/golden.txt`, only after an intended change of the sound.
