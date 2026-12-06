@@ -103,3 +103,28 @@ float g8_atan2_turns(float y, float x)
         a = 0.5f - a;
     return y < 0.0f ? -a : a;
 }
+
+float g8_log2(float x)
+{
+    union {
+        float f;
+        uint32_t u;
+    } v;
+    float m, z, z2;
+    int32_t e;
+    if (!(x > 0.0f))
+        return -127.0f;
+    v.f = x;
+    e = (int32_t)((v.u >> 23) & 0xFFu) - 127;
+    v.u = (v.u & 0x007FFFFFu) | 0x3F800000u;   /* the mantissa, in [1, 2) */
+    m = v.f;
+    if (m > 1.41421356f) {                      /* into [sqrt 1/2, sqrt 2), where the series converges fast */
+        m *= 0.5f;
+        e++;
+    }
+    /* ln m = 2 atanh z, z = (m - 1) / (m + 1), |z| < 0.172 */
+    z = (m - 1.0f) / (m + 1.0f);
+    z2 = z * z;
+    return (float)e + 2.0f * z * (1.0f + z2 * (1.0f / 3.0f + z2 * (1.0f / 5.0f + z2 * (1.0f / 7.0f + z2 * (1.0f / 9.0f))))) *
+                          G8_LOG2E;
+}

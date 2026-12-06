@@ -6,17 +6,28 @@
  * A type's parameters are knob positions u in 0..1 (what is stored and
  * turned); g8_param_value turns u into the value. Once a block, `coefs` turns
  * the values into whatever the type's voices need per sample, so a voice's
- * render does no setup of its own. */
+ * render does no setup of its own.
+ *
+ * Two modes, as in Gener8. An event sound plays notes on voices from the
+ * shared pool. A sustained sound is one voice of its own that sounds as long as
+ * its page plays: its pitch follows where it sits, and notes that reach it
+ * become accents (a swell, a brightening). A stereo type writes both channels;
+ * a mono type writes the left only, and the engine pans it. */
 #ifndef G8_SOUND_H
 #define G8_SOUND_H
 
 #include <stdint.h>
 
-#define G8_MAX_PARAMS 8
-#define G8_SOUND_COEFS 8
-#define G8_VOICE_STATE 6
+#define G8_MAX_PARAMS 12
+#define G8_SOUND_COEFS 16
+#define G8_VOICE_STATE 16
+#define G8_SUS_STATE 48
 
-enum { G8_U_PLAIN, G8_U_TIME, G8_U_PCT };
+enum { G8_U_PLAIN, G8_U_TIME, G8_U_PCT, G8_U_HZ, G8_U_CENTS, G8_U_INT };
+
+/* type flags */
+#define G8_SOUND_STEREO 1u
+#define G8_SOUND_SUSTAINED 2u
 
 typedef struct {
     const char *label;
@@ -27,6 +38,8 @@ typedef struct {
 } g8_param_spec;
 
 float g8_param_value(const g8_param_spec *s, float u);
+/* The knob position of a value: the inverse of g8_param_value, clamped to 0..1 */
+float g8_param_u(const g8_param_spec *s, float value);
 
 /* One voice of the shared pool. stage 0 is free; other stages are the type's own. */
 typedef struct {
@@ -42,20 +55,42 @@ typedef struct {
     float s[G8_VOICE_STATE];
 } g8_voice;
 
+/* What a sustained voice follows: its pitch on the scale (where it sits, moved by
+ * transformers) and an open chord on it (root, 5th, 9th, 10th) in semitones. */
+typedef struct {
+    float pitch;
+    float chord[4];
+} g8_mod;
+
+/* A sustained sound's own voice */
+typedef struct {
+    uint32_t seed, id;  /* its random stream: slow drift and wander, the same every time */
+    uint32_t t;         /* samples it has played */
+    float sr;
+    float s[G8_SUS_STATE];
+} g8_sus;
+
 typedef struct {
     const char *name;
+    uint8_t flags;      /* G8_SOUND_* */
     uint8_t nparams;
+    uint8_t env;        /* its envelope's parameters are env .. nparams - 1 (ENV); the rest are EDIT's */
     const g8_param_spec *params;
     void (*coefs)(const float *value, float sr, float *coef);
-    /* note, vel and gate are set; start the envelope from the voice's present level */
+    /* event types: note, vel and gate are set; start the envelope from the voice's present level */
     void (*note_on)(g8_voice *v, const float *coef, float sr);
     void (*note_off)(g8_voice *v);
-    /* adds n samples to out; sets stage 0 once the voice has fallen silent */
-    void (*render)(g8_voice *v, const float *coef, float *out, uint32_t n);
+    /* adds n samples to l (and r, for a stereo type); sets stage 0 once the voice has fallen silent */
+    void (*render)(g8_voice *v, const float *coef, float *l, float *r, uint32_t n);
+    /* sustained types: start, an accent of strength vel, and n samples added to l and r */
+    void (*sus_init)(g8_sus *v);
+    void (*sus_accent)(g8_sus *v, float vel);
+    void (*sus_render)(g8_sus *v, const float *coef, const g8_mod *m, float *l, float *r, uint32_t n);
 } g8_sound_type;
 
 extern const g8_sound_type *const g8_sound_types[];
 extern const int g8_nsound_types;
+int g8_sound_type_find(const char *name);
 
 /* The voice pool, shared by every sound of a page. */
 #define G8_POOL_MAX 16
@@ -76,5 +111,60 @@ void g8_pool_start(g8_pool *p, g8_voice *v, const g8_sound_type *t, const float 
 void g8_pool_off(g8_pool *p, const g8_sound_type *t, int owner, float note);
 void g8_pool_silence(g8_pool *p);
 int g8_pool_active(const g8_pool *p);
+
+/* Shared pieces for the types' voices */
+
+/* PolyBLEP band-limited sawtooth and square, phase in [0, 1), dt = Hz / sr. As Gener8's src/core/dsp/blep.ts. */
+static inline float g8_polyblep(float t, float dt)
+{
+    if (t < dt) {
+        t /= dt;
+        return t + t - t * t - 1.0f;
+    }
+    if (t > 1.0f - dt) {
+        t = (t - 1.0f) / dt;
+        return t * t + t + t + 1.0f;
+    }
+    return 0.0f;
+}
+
+static inline float g8_saw(float ph, float dt) { return 2.0f * ph - 1.0f - g8_polyblep(ph, dt); }
+
+static inline float g8_square(float ph, float dt)
+{
+    float h = ph + 0.5f;
+    if (h >= 1.0f)
+        h -= 1.0f;
+    return (ph < 0.5f ? 1.0f : -1.0f) + g8_polyblep(ph, dt) - g8_polyblep(h, dt);
+}
+
+/* A topology-preserving state-variable filter (Zavalishin, Simper): three coefficients, two states. */
+typedef struct {
+    float a1, a2, a3;
+} g8_svf;
+
+/* res in [0, 1): 0 is about Butterworth, near 1 it rings */
+void g8_svf_set(g8_svf *f, float hz, float res, float sr);
+
+/* Lowpass; st is the filter's two states */
+static inline float g8_svf_lp(const g8_svf *f, float *st, float x)
+{
+    float v3 = x - st[1];
+    float v1 = f->a1 * st[0] + f->a2 * v3;
+    float v2 = st[1] + f->a2 * st[0] + f->a3 * v3;
+    st[0] = 2.0f * v1 - st[0];
+    st[1] = 2.0f * v2 - st[1];
+    return v2;
+}
+
+/* How far a sustained voice's pitch glides towards a new note in a block of n samples: Gener8's 2% every
+ * 128 samples at 48 kHz */
+float g8_sus_glide(uint32_t n, float sr);
+
+/* A per-sample coefficient k at 48 kHz, as the same rate of change at sr: k^(48000 / sr) */
+float g8_rate48(float k, float sr);
+
+/* Gener8's slow seeded wander for a sustained voice: value noise in [-1, 1] on stream at time t */
+float g8_sus_noise(const g8_sus *v, uint32_t stream, float t);
 
 #endif

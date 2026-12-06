@@ -16,6 +16,13 @@
 enum { G8_ROLE_GENERATOR, G8_ROLE_TRANSFORMER, G8_ROLE_FX, G8_ROLE_MAP, G8_NROLES };
 enum { G8_SHAPE_CIRCLE, G8_SHAPE_RECT };
 
+/* The shared buses an fx field may feed (see fx.h) */
+enum { G8_BUS_SPACE, G8_BUS_CHORUS, G8_BUS_DELAY, G8_NBUS };
+#define G8_BUS_PARAMS 4
+
+/* An insert's own state for one sound */
+#define G8_INSERT_STATE 4
+
 /* What a map's axis drives */
 enum { G8_TO_NONE, G8_TO_PITCH, G8_TO_PAN, G8_TO_LEVEL, G8_TO_REACH, G8_NTARGETS };
 
@@ -54,6 +61,7 @@ typedef struct {
     uint32_t t0;          /* the block's start, whole ticks */
     float f0;             /* and fraction */
     float len;            /* the block's length in ticks */
+    int32_t *state;       /* the field's own, a value for each sound: kept between blocks, 0 when the field is new */
 } g8_field_ctx;
 
 /* Generators call this for each note: degree is scale steps above the sound's own note */
@@ -89,10 +97,22 @@ typedef struct {
     int (*transform)(const g8_field_ctx *c, g8_event *e, float depth);
     /* generator: the notes of its step `index`, all at `tick`: what a kick from another page fires */
     void (*step)(const g8_field_ctx *c, const g8_member *m, int nm, uint32_t index, uint32_t tick);
+    /* fx insert: colours one sound's block in place, depth 0..1; r is 0 for a mono sound; st is that sound's
+     * G8_INSERT_STATE floats */
+    void (*insert)(const float *h, float depth, float *st, float *l, float *r, uint32_t n, float sr);
+    /* fx bus: the bus it feeds, G8_BUS_* + 1 (0: not a bus), and the values it sets on it: each only where
+     * have[i] is 0, setting have[i] */
+    uint8_t bus;
+    void (*bus_set)(const float *h, float *bp, uint8_t *have);
 } g8_field_type;
 
 extern const g8_field_type *const g8_field_types[];
 extern const int g8_nfield_types;
 int g8_field_type_find(const char *name);
+
+/* Text for the handles' values (fields/text.c) */
+void g8_text_uint(uint32_t u, char *b);
+void g8_text_fixed(float v, int dec, char *b);
+void g8_text_cat(char *b, const char *s);
 
 #endif

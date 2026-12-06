@@ -1,37 +1,42 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 Graham Coulby */
 #include "master.h"
+#include "fx.h"
 #include "g8math.h"
+#include "presets.h"
 
 void g8_master_patch_default(g8_master_patch *mp)
 {
     static const g8_slot SLOT[G8_PAGES] = {
         {-220.0f, 40.0f, 400.0f, G8_SLOT_RUN, {0}},
-        {-30.0f, -60.0f, 400.0f, G8_SLOT_LISTEN, {0}},
-        {170.0f, 90.0f, 400.0f, G8_SLOT_LISTEN, {0}},
+        {-30.0f, -60.0f, 400.0f, G8_SLOT_OFF, {0}},
+        {170.0f, 90.0f, 400.0f, G8_SLOT_OFF, {0}},
         {250.0f, -150.0f, 400.0f, G8_SLOT_OFF, {0}},
     };
     int i;
-    mp->seed = 2024u;
-    mp->tempo = 90.0f;
-    mp->root = 2;
-    mp->scale = 6;
     for (i = 0; i < G8_PAGES; i++) {
         mp->slot[i] = SLOT[i];
-        g8_patch_preset(&mp->page[i], i);
+        g8_preset_load(&mp->page[i], i % G8_NPRESETS);
     }
+    mp->seed = 2024u;
+    mp->tempo = mp->page[0].tempo;   /* the first page's tempo and key */
+    mp->root = mp->page[0].root;
+    mp->scale = mp->page[0].scale;
+    mp->rsv[0] = mp->rsv[1] = 0;
 }
 
-void g8_master_init(g8_master *m, g8_master_patch *mp, float sr)
+void g8_master_init(g8_master *m, g8_master_patch *mp, float sr, struct g8_work *work)
 {
     int i;
     m->mp = mp;
     m->sr = sr;
+    m->work = work;
+    g8_work_init(work);
     m->sample = 0;
     m->running = 1;
     g8_pool_init(&m->pool, G8_MASTER_VOICES);
     for (i = 0; i < G8_PAGES; i++) {
-        g8_page_init_shared(&m->page[i], &mp->page[i], sr, &m->pool, i * G8_PAGE_SOUNDS);
+        g8_page_init_shared(&m->page[i], &mp->page[i], sr, &m->pool, i * G8_PAGE_SOUNDS, work);
         m->kicked[i] = 0;
         m->kicks[i] = 0;
         m->kick_vel[i] = 0.0f;
@@ -47,6 +52,7 @@ void g8_master_silence(g8_master *m)
         g8_page_silence(&m->page[i]);
     for (i = 0; i < G8_MASTER_RIPPLES; i++)
         m->rip[i].live = 0;
+    g8_fx_silence(m->work);
 }
 
 /* ripples from other pages that reach a listening page in this block become kicks */
@@ -115,6 +121,7 @@ void g8_master_render(g8_master *m, float *l, float *r, uint32_t n)
             g8_ripple_start(g8_ripple_slot(m->rip, G8_MASTER_RIPPLES), s->x, s->y, pg->out_at, s->reach, pg->out_vel, p,
                             pg->out_chain);
     }
+    g8_fx_run(m->work, l, r, n, m->sr, mp->tempo);
     g8_master_out(l, r, n);
     m->sample += n;
 }

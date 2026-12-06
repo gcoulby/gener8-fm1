@@ -4,6 +4,7 @@ id_prefix = "FM-1_83"          # package identity: dev FM-1_8300, releases FM-1_
 usb_manufacturer = "GENER8"
 usb_product = "GENER8 FM-1"
 ble = false                    # no Bluetooth
+ram_layout = "packed"          # RAM code, data and the pool in one budget: the buses' delay lines need the room
 include = ["../core"]          # the engine core (core/: plain C99, no FM-1)
 o2 = ["../core/*.c", "../core/fields/*.c", "../core/sounds/*.c"]           # the engine at -O2, compiled apart
 words = "words.tsv"

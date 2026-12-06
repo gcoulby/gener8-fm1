@@ -21,4 +21,10 @@ static inline float g8_rand01(uint32_t seed, uint32_t id, uint32_t stream, uint3
     return (float)(g8_rand_u32(seed, id, stream, index) >> 8) * (1.0f / 16777216.0f);
 }
 
+/* Smooth value noise in [-1, 1] at time t >= 0 (any unit): seeded values at whole t, a smoothstep between. */
+float g8_noise1(uint32_t seed, uint32_t id, uint32_t stream, float t);
+
+/* Three octaves of value noise, roughly in [-1, 1]. */
+float g8_fbm(uint32_t seed, uint32_t id, uint32_t stream, float t);
+
 #endif

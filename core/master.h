@@ -8,7 +8,8 @@
  * the clock and does not listen, as a driven sound does not in a page.
  *
  * All pages share one voice pool, so the voice cap holds across the whole
- * instrument, and one tempo, key and seed. */
+ * instrument, one set of buses (reverb, chorus, delay), and one tempo, key and
+ * seed. */
 #ifndef G8_MASTER_H
 #define G8_MASTER_H
 
@@ -43,6 +44,7 @@ typedef struct {
 typedef struct {
     g8_master_patch *mp;
     float sr;
+    struct g8_work *work;          /* the big buffers and the buses (fx.h) */
     uint32_t sample;
     uint8_t running;
     g8_pool pool;
@@ -55,8 +57,10 @@ typedef struct {
     float l[G8_BLOCK_MAX], r[G8_BLOCK_MAX];
 } g8_master;
 
+/* The canvas a first start plays: the first preset running on page 1, the others ready and switched off */
 void g8_master_patch_default(g8_master_patch *mp);
-void g8_master_init(g8_master *m, g8_master_patch *mp, float sr);
+/* work: the big buffers, never 0 */
+void g8_master_init(g8_master *m, g8_master_patch *mp, float sr, struct g8_work *work);
 /* Writes n samples (n <= G8_BLOCK_MAX) of stereo, in -1..1 */
 void g8_master_render(g8_master *m, float *l, float *r, uint32_t n);
 void g8_master_silence(g8_master *m);

@@ -22,6 +22,15 @@ float g8_sin_turns(float t);
 /* 2^x. Clamped to the normal float range. */
 float g8_exp2(float x);
 
+/* cos(2 * pi * t), with t in turns. */
+static inline float g8_cos_turns(float t) { return g8_sin_turns(t + 0.25f); }
+
+/* tan(2 * pi * t), for t in (-1/4, 1/4). */
+static inline float g8_tan_turns(float t) { return g8_sin_turns(t) / g8_cos_turns(t); }
+
+/* log2(x) for x > 0 (a very negative number for x <= 0). */
+float g8_log2(float x);
+
 /* e^x */
 static inline float g8_exp(float x) { return g8_exp2(x * G8_LOG2E); }
 

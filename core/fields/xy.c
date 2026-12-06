@@ -9,5 +9,5 @@ const g8_field_type g8_field_xy = {
     "XY", G8_ROLE_MAP, G8_SHAPE_RECT, 800.0f, 480.0f,
     0, {{0, 0, 0}},
     {G8_TO_PAN, G8_TO_PITCH}, {-1.0f, 48.0f}, {1.0f, 84.0f},
-    0, 0, 0,
+    0, 0, 0, 0, 0, 0,
 };

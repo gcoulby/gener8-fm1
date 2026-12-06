@@ -67,5 +67,5 @@ const g8_field_type g8_field_pulse = {
     "PULSE", G8_ROLE_GENERATOR, G8_SHAPE_CIRCLE, 320.0f, 320.0f,
     2, {{"HITS", 0.3125f, hits_text}, {"LENGTH", 1.0f, length_text}},
     {0, 0}, {0, 0}, {0, 0},
-    schedule, 0, step,
+    schedule, 0, step, 0, 0, 0,
 };

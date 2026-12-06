@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 Graham Coulby */
 #include "g8math.h"
+#include "rand.h"
 #include "sound.h"
 
 float g8_param_value(const g8_param_spec *s, float u)
@@ -9,6 +10,32 @@ float g8_param_value(const g8_param_spec *s, float u)
         return s->min * g8_exp2(u * s->log2_ratio);
     return s->min + (s->max - s->min) * u;
 }
+
+float g8_param_u(const g8_param_spec *s, float value)
+{
+    float u;
+    if (s->log2_ratio > 0.0f)
+        u = value > 0.0f ? g8_log2(value / s->min) / s->log2_ratio : 0.0f;
+    else
+        u = s->max != s->min ? (value - s->min) / (s->max - s->min) : 0.0f;
+    return g8_clampf(u, 0.0f, 1.0f);
+}
+
+void g8_svf_set(g8_svf *f, float hz, float res, float sr)
+{
+    float fc = g8_clampf(hz, 20.0f, sr * 0.45f);
+    float g = g8_tan_turns(fc / (2.0f * sr));
+    float k = 2.0f - 1.96f * g8_clampf(res, 0.0f, 1.0f);
+    f->a1 = 1.0f / (1.0f + g * (g + k));
+    f->a2 = g * f->a1;
+    f->a3 = g * f->a2;
+}
+
+float g8_sus_glide(uint32_t n, float sr) { return 1.0f - g8_exp2(-0.0291463f * 375.0f * (float)n / sr); }
+
+float g8_rate48(float k, float sr) { return g8_exp2(g8_log2(k) * 48000.0f / sr); }
+
+float g8_sus_noise(const g8_sus *v, uint32_t stream, float t) { return g8_noise1(v->seed, v->id, stream, t); }
 
 void g8_pool_init(g8_pool *p, int cap)
 {

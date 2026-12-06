@@ -47,7 +47,7 @@ static void note_off(g8_voice *v)
         v->stage = RELEASE;
 }
 
-static void render(g8_voice *v, const float *c, float *out, uint32_t n)
+static void render(g8_voice *v, const float *c, float *out, float *r, uint32_t n)
 {
     float ratio = c[C_RATIO], index = c[C_INDEX], ifloor = c[C_IFLOOR], sustain = c[C_SUSTAIN];
     float ainc = c[C_AINC], idc = c[C_IDC], dc = c[C_DC], rc = c[C_RC];
@@ -57,6 +57,7 @@ static void render(g8_voice *v, const float *c, float *out, uint32_t n)
     float gain = v->vel * 0.32f;
     uint8_t stage = v->stage;
     uint32_t k;
+    (void)r;
     minc = minc < 0.45f ? minc : 0.45f;
     for (k = 0; k < n; k++) {
         float m;
@@ -106,4 +107,4 @@ static void render(g8_voice *v, const float *c, float *out, uint32_t n)
     v->stage = stage;
 }
 
-const g8_sound_type g8_sound_fm = {"FM", G8_FM_NPARAMS, PARAMS, coefs, note_on, note_off, render};
+const g8_sound_type g8_sound_fm = {"FM", 0, G8_FM_NPARAMS, G8_FM_ATTACK, PARAMS, coefs, note_on, note_off, render, 0, 0, 0};

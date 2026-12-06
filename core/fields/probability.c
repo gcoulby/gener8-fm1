@@ -18,5 +18,5 @@ const g8_field_type g8_field_probability = {
     "PROB", G8_ROLE_TRANSFORMER, G8_SHAPE_CIRCLE, 240.0f, 240.0f,
     1, {{"THINNING", 0.7f, 0}},
     {0, 0}, {0, 0}, {0, 0},
-    0, transform, 0,
+    0, transform, 0, 0, 0, 0,
 };

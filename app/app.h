@@ -12,9 +12,10 @@
 #define APP_SR 44100.0f
 #define APP_TOUCH                        /* velocity and pressure from the keys (lib/touch.h) */
 
-/* the store: the app's settings and the panel calibration (the platform's), and their flash offsets */
-enum { OBJ_SETTINGS, OBJ_PANEL, OBJ_NOBJ };
-#define APP_STORE_MAP {0xFC000u, 0xDC000u}
+/* the store: the app's settings (the canvas and the controls), the panel calibration (the platform's) and the four
+ * pages, and their flash offsets */
+enum { OBJ_SETTINGS, OBJ_PANEL, OBJ_PAGE1, OBJ_PAGE2, OBJ_PAGE3, OBJ_PAGE4, OBJ_NOBJ };
+#define APP_STORE_MAP {0xFC000u, 0xDC000u, 0xD4000u, 0xD6000u, 0xD8000u, 0xDA000u}
 
 /* the contract: the platform calls these */
 void app_init(void);                     /* boot: the engine, then the saved settings (or defaults) */

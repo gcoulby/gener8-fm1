@@ -3,33 +3,56 @@
 A firmware for the M-VAVE FM-1 that carries the feel of [Gener8](https://github.com/gcoulby/gener8), generative
 music where layout is the patch, onto the device: its screen, keys and encoders.
 
-Status: early. Several pages run together on a master canvas. Each page is a small Gener8 canvas: a pulse
-generator, a probability transformer, an xy map (pitch up the screen, pan across) and FM sounds; every note sends
-a ripple out that plays the sounds it reaches. On the master canvas each page is a disc; the loudest note of a
-page sends a ripple out from it, and a listening page it reaches turns its generators one step. All pages share
-one voice pool (16 voices). The header shows the audio render's load, average and peak.
+Status: early. Several pages run together on a master canvas. Each page is a small Gener8 canvas of fields and
+sounds: generators make notes, transformers change them, an xy map gives pitch up the screen and pan across, and
+effect fields colour whatever sounds sit inside them. Every note sends a ripple out that plays the sounds it
+reaches. Sustained sounds (drone, pad, additive) need no notes at all: they sound for as long as the page runs,
+and a ripple only accents them. Objects can move on their own (orbit, drift, shuttle, pendulum, lissajous), and
+fields can breathe (grow and shrink).
+
+On the master canvas each page is a disc. A page's loudest note sends a ripple out from it, and a listening page
+that the ripple reaches turns its generators one step. All pages share one voice pool (16 voices) and the
+effects' buses. The header shows the audio render's load, average and peak.
+
+The first canvas starts with page 1 on CHOIR, a slow cloud of drones and pads. Pages 2 to 4 hold AMBIENT, LOOPS
+and BELLS, switched off until GLO turns them on.
+
+### What there is
+
+| Kind | Types |
+| --- | --- |
+| Sounds | FM (two-operator bell), SUB (subtractive, stereo), DRONE, PAD, ADDITIVE (sustained, stereo) |
+| Generators | PULSE, ARP, DRIFT |
+| Transformers | PROB |
+| Map | XY |
+| Effects | FILTER (on what is inside it), REVERB, SHIMMER, CHORUS, DELAY (sends, by how deep inside a sound is) |
+| Presets | CHOIR, AMBIENT, LOOPS, BELLS |
 
 ## Controls
 
 | Control | What it does |
 | --- | --- |
-| SELECT | Step through the objects of the layer shown (on the master: the pages) |
+| SELECT | Step through the objects of the layer shown (on the master: the pages; in TYPE: every slot, empty ones too) |
 | ALGORITHM | Show the next or previous page |
+| PRESETS | Load the next or previous preset into the page shown, with its tempo and key |
 | HOME | Place the selected object: K1 x, K2 y, K3 size, K4 ripple reach (a sound) or first value (a field) |
-| EDIT | The selected object's own values: a field's handles, a sound's operators |
-| ENV | Sounds: their envelope (attack, decay, sustain, release) |
+| EDIT | The selected object's own values, four at a time; EDIT again shows the next four |
+| ENV | Sounds: their envelope |
 | ARP / SEQ | Generators / transformers: their values |
 | SEL | The map and key: K1 key, K2 scale, K3 lowest and K4 highest pitch |
+| LFO | Motion of the selected object: K1 type, K2 beats per cycle, K3 size, K4 shape; LFO again: breathing (K1 depth, K2 beats) |
+| FX | Effect fields: their values |
+| REC | What the selected slot holds: K1 steps through the types and empty, so objects can be added and removed |
 | GLO | The master canvas: K1 x, K2 y, K3 reach, K4 mode (off, run, listen) of the page; again: tempo and seed |
-| LFO / FX | Motion and effects (not yet) |
 | Keys | Play the selected sound; their notes ripple too |
-| PLAY | Start or stop the generators |
+| PLAY | Start or stop the page (sustained sounds fade out) |
 | OCT- / OCT+ | Octave down / up |
 | SAVE | Keep everything across power-off |
 | MASTER | Volume |
 
 Colour shows role: generators amber, transformers teal, maps steel blue, effects violet; each sound has its own
-colour, and so do its ripples. On the master canvas running pages are amber, listening pages teal.
+colour, and so do its ripples. Sounds' shapes show their type: FM a disc, SUB a triangle, PAD a hexagon, ADDITIVE a
+pentagon, DRONE a ring. On the master canvas running pages are amber, listening pages teal.
 
 ## Layout
 

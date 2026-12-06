@@ -1,138 +1,165 @@
 # GENER8-FM1 in fm1-base's host simulator (tests/run_tests.sh runs it):
 #   app/build/host/gener8_host app/tests/basic.txt OUTDIR
-# Objects: fields 0 XY, 1 PULSE, 2 PROB; sounds 6..11 (FM 1..6). Pages 1 RUN, 2 and 3 LISTEN, 4 OFF.
+# Slots: fields 0..7, sounds 8..13. The first canvas: page 1 Choir, running (fields XY, SHIMMER, FILTER, CHORUS;
+# sounds ADDITIVE, PAD, PAD, DRONE); pages 2..4 Ambient, Loops, Bells, switched off.
 wait 600
 shot boot.png
 expect mode 0
-expect sel 6
+expect sel 8
 expect running 1
-# the page plays itself: the pulse plays FM 1 and 2, and their ripples reach the rest
-wait 8000
-expect played 63
-shot playing.png
-# ripples from page 1 reach pages 2 and 3, which step and play; page 4 is off
-expect kicks1 0
-expect kicks2 25
-expect kicks3 14
-expect pnotes4 0
-# PLAY stops the generators; the voices ring out and fall silent
-tap PLAY
-wait 30
-expect running 0
-wait 7000
+expect preset 0
+expect tempo 50
+# Choir plays itself without a note: sustained sounds that fade in and move
+wait 6000
+expect notes 0
 expect voices 0
-# a key plays the selected sound, FM 1, and only it while stopped: its neighbours are out of reach
-key 7 down 100
-wait 40
-expect notes0 17
-expect midi_out 1
-key 7 up
-wait 1500
-# SELECT steps through the objects in the layer; FM 2's ripple reaches FM 3 and FM 5
-turn SELECT 1
+expect audible 1
+shot choir.png
+# LFO: the selected sound's motion. The additive orbits; K1 turns it to a drift and back
+tap LFO
 wait 30
-expect sel 7
-key 4 down 90
-wait 40
-key 4 up
-wait 1500
-expect notes2 14
-shot key-ripple.png
-# HOME places: K1 moves the selected sound right, K2 up, 8 units a detent
-turn K1 5
+expect mode 6
+expect mtype 1
+expect msize 40
+turn K1 1
 wait 50
-expect x -80
-expect dirty 1
-turn K2 -2
+expect mtype 2
+turn K1 -1
 wait 50
-expect y -26
-# EDIT shows its operators: K1 is the ratio
+expect mtype 1
+shot motion.png
+# LFO again: breathing
+tap LFO
+wait 30
+expect mode 7
+# REC: what a slot holds. SELECT steps every slot, the empty ones too: sound 5 is empty; K1 makes it FM, then SUB
+tap REC
+wait 30
+expect mode 11
+turn SELECT 4
+wait 30
+expect sel 12
+expect type -1
+expect sounds 4
+turn K1 1
+wait 100
+expect type 0
+turn K1 1
+wait 100
+expect type 1
+expect sounds 5
+shot type.png
+# EDIT: a SUB has eight values before its envelope, two pages of four; EDIT again shows the second
 tap EDIT
 wait 30
 expect mode 1
-turn K1 3
-wait 50
-expect u0 97
-shot edit.png
-# ARP goes to the generators: the pulse; K1 its hits
-tap ARP
+expect epage 0
+tap EDIT
 wait 30
-expect mode 3
-expect sel 1
-expect h0 313
-turn K1 3
+expect epage 1
+turn K2 3
 wait 50
-expect h0 373
-shot pulse.png
-# SEQ: the transformers; SEL: the map and key; GLO: the tempo
-tap SEQ
+expect u5 280
+# ENV: its envelope, attack first
+tap ENV
 wait 30
-expect sel 2
-tap SEL
-wait 30
-expect mode 5
-expect sel 0
-turn K2 1
+expect mode 2
+turn K1 2
 wait 50
-expect scale 7
-shot map.png
-tap GLO
+expect u8 411
+shot sub-env.png
+# a key plays it, on a voice
+key 7 down 100
+wait 40
+expect notes4 1
+expect voices 1
+key 7 up
+wait 1500
+# FX: the shimmer first, its amount on K2
+tap FX
 wait 30
 expect mode 8
-shot master.png
-# on the master, K4 turns the shown page's mode: page 1 RUN to LISTEN and back
+expect sel 1
+expect h1 450
+shot fx.png
+# PRESET loads a preset into the page shown, its tempo and key with it
+turn PRESET 1
+wait 300
+expect preset 1
+expect tempo 64
+expect fields 8
+expect sounds 6
+wait 6000
+expect audible 1
+shot ambient.png
+turn PRESET 1
+wait 300
+expect preset 2
+expect tempo 30
+wait 3000
+shot loops.png
+turn PRESET 1
+wait 300
+expect preset 3
+expect tempo 72
+wait 3000
+shot bells.png
+turn PRESET 1
+wait 300
+expect preset 0
+expect tempo 50
+expect fields 4
+expect sounds 4
+# GLO: the master canvas. K4 turns the shown page's mode: page 1 RUN to LISTEN and back
+tap GLO
+wait 30
+expect mode 9
 turn K4 1
 wait 30
 expect pmode 2
 turn K4 -1
 wait 30
 expect pmode 1
-# SELECT picks the page there; K1 moves it
+# SELECT picks page 2 (Ambient); K4 switches it on, and it plays with page 1
 turn SELECT 1
 wait 30
 expect page 1
-turn K1 -2
+expect pmode 0
+turn K4 1
 wait 30
-expect px -46
+expect pmode 1
+wait 4000
+shot master.png
+turn K4 -1
+wait 30
+expect pmode 0
 turn SELECT -1
 wait 30
 expect page 0
 # GLO again: the global values
 tap GLO
 wait 30
-expect mode 9
-turn K1 30
+expect mode 10
+turn K1 10
 wait 50
-expect tempo 120
-# ENV picks a sound again
-tap ENV
-wait 30
-expect mode 2
-expect sel 6
-shot env.png
-# ALGORITHM shows the next page: page 2, low and slow
-turn ALGO 1
-wait 30
-expect page 1
-shot page2.png
-turn ALGO -1
-wait 30
-expect page 0
-# octaves move the keys
-tap OCT+
-wait 30
-expect octave 1
-# saved, the page survives a restart
+expect tempo 60
+# saved, the canvas survives a restart
 tap SAVE
-wait 100
+wait 200
 expect dirty 0
 reboot
 wait 600
-expect tempo 120
-expect scale 7
-expect mode 2
-expect running 0
-tap PLAY
+expect tempo 60
+expect mode 10
+expect page 0
+expect preset 0
+expect sounds 4
 wait 3000
-expect running 1
+expect audible 1
+# PLAY stops it: the sustained sounds fade out, and only the reverb's tail is left
+tap PLAY
+wait 30
+expect running 0
+wait 3000
+expect voices 0
 shot after-reboot.png
