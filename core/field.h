@@ -87,6 +87,8 @@ typedef struct {
     void (*schedule)(const g8_field_ctx *c, const g8_member *m, int nm);
     /* transformer: change e; return 0 to drop it */
     int (*transform)(const g8_field_ctx *c, g8_event *e, float depth);
+    /* generator: the notes of its step `index`, all at `tick`: what a kick from another page fires */
+    void (*step)(const g8_field_ctx *c, const g8_member *m, int nm, uint32_t index, uint32_t tick);
 } g8_field_type;
 
 extern const g8_field_type *const g8_field_types[];

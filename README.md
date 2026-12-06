@@ -3,19 +3,33 @@
 A firmware for the M-VAVE FM-1 that carries the feel of [Gener8](https://github.com/gcoulby/gener8), generative
 music where layout is the patch, onto the device: its screen, keys and encoders.
 
-Status: early. The first build plays an FM sound from the keys, with its parameters on the four knobs, a page
-frame on the screen, and the audio render's load (average and peak) in the header.
+Status: early. Several pages run together on a master canvas. Each page is a small Gener8 canvas: a pulse
+generator, a probability transformer, an xy map (pitch up the screen, pan across) and FM sounds; every note sends
+a ripple out that plays the sounds it reaches. On the master canvas each page is a disc; the loudest note of a
+page sends a ripple out from it, and a listening page it reaches turns its generators one step. All pages share
+one voice pool (16 voices). The header shows the audio render's load, average and peak.
 
 ## Controls
 
 | Control | What it does |
 | --- | --- |
-| Keys | Play the FM sound (8 voices), with velocity |
-| HOME | Knob page OPERATORS: K1 ratio, K2 index, K3 index decay, K4 index floor |
-| ENV | Knob page AMP: K1 attack, K2 decay, K3 sustain, K4 release |
+| SELECT | Step through the objects of the layer shown (on the master: the pages) |
+| ALGORITHM | Show the next or previous page |
+| HOME | Place the selected object: K1 x, K2 y, K3 size, K4 ripple reach (a sound) or first value (a field) |
+| EDIT | The selected object's own values: a field's handles, a sound's operators |
+| ENV | Sounds: their envelope (attack, decay, sustain, release) |
+| ARP / SEQ | Generators / transformers: their values |
+| SEL | The map and key: K1 key, K2 scale, K3 lowest and K4 highest pitch |
+| GLO | The master canvas: K1 x, K2 y, K3 reach, K4 mode (off, run, listen) of the page; again: tempo and seed |
+| LFO / FX | Motion and effects (not yet) |
+| Keys | Play the selected sound; their notes ripple too |
+| PLAY | Start or stop the generators |
 | OCT- / OCT+ | Octave down / up |
-| SAVE | Keep the settings across power-off |
+| SAVE | Keep everything across power-off |
 | MASTER | Volume |
+
+Colour shows role: generators amber, transformers teal, maps steel blue, effects violet; each sound has its own
+colour, and so do its ripples. On the master canvas running pages are amber, listening pages teal.
 
 ## Layout
 

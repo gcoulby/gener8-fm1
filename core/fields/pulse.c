@@ -40,27 +40,32 @@ static void hits_text(const float *h, char *b)
 
 static void length_text(const float *h, char *b) { uint_text((uint32_t)g8_pulse_length(h), b); }
 
+static void step(const g8_field_ctx *c, const g8_member *m, int nm, uint32_t s, uint32_t tick)
+{
+    const uint32_t len = G8_PPQ / 4u;
+    int n = g8_pulse_length(c->h), k = g8_pulse_hits(c->h), i;
+    for (i = 0; i < nm; i++) {
+        int rot = (int)(m[i].angle * (float)n + 0.5f) % n;
+        int idx = ((rot - (int)(s % (uint32_t)n)) % n + n) % n;
+        float vel;
+        if (!g8_pulse_is_hit(idx, k, n))
+            continue;
+        vel = 0.35f + 0.6f * m[i].depth + (idx == 0 ? 0.08f : 0.0f);
+        g8_emit(c, m[i].sound, tick, 0, vel < 1.0f ? vel : 1.0f, len * 4u / 5u);
+    }
+}
+
 static void schedule(const g8_field_ctx *c, const g8_member *m, int nm)
 {
-    const uint32_t step = G8_PPQ / 4u;
-    int n = g8_pulse_length(c->h), k = g8_pulse_hits(c->h), i;
+    const uint32_t len = G8_PPQ / 4u;
     uint32_t s;
-    for (s = g8_grid_first(c, step); g8_in_block(c, s * step); s++) {
-        for (i = 0; i < nm; i++) {
-            int rot = (int)(m[i].angle * (float)n + 0.5f) % n;
-            int idx = ((rot - (int)(s % (uint32_t)n)) % n + n) % n;
-            float vel;
-            if (!g8_pulse_is_hit(idx, k, n))
-                continue;
-            vel = 0.35f + 0.6f * m[i].depth + (idx == 0 ? 0.08f : 0.0f);
-            g8_emit(c, m[i].sound, s * step, 0, vel < 1.0f ? vel : 1.0f, step * 4u / 5u);
-        }
-    }
+    for (s = g8_grid_first(c, len); g8_in_block(c, s * len); s++)
+        step(c, m, nm, s, s * len);
 }
 
 const g8_field_type g8_field_pulse = {
     "PULSE", G8_ROLE_GENERATOR, G8_SHAPE_CIRCLE, 320.0f, 320.0f,
     2, {{"HITS", 0.3125f, hits_text}, {"LENGTH", 1.0f, length_text}},
     {0, 0}, {0, 0}, {0, 0},
-    schedule, 0,
+    schedule, 0, step,
 };

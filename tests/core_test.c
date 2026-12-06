@@ -3,7 +3,8 @@
 /* Host tests of the engine core (core/), compiled natively:
  *   tests/core_test [GOLDEN_FILE] [--update]
  * Checks the maths against libm, the random hash against Gener8's, the FM
- * voice, the page engine (pulse, probability, ripples, keys), determinism,
+ * voice, the page engine (pulse, probability, ripples, keys), the master
+ * canvas (pages rippling into each other, the shared voice cap), determinism,
  * and the hash of each render and note log against the golden file. */
 #include <math.h>
 #include <stdio.h>
@@ -11,6 +12,7 @@
 #include <string.h>
 
 #include "g8math.h"
+#include "master.h"
 #include "music.h"
 #include "page.h"
 #include "rand.h"
@@ -376,6 +378,111 @@ static void test_page(void)
     check(g2.chained < g.chained, "a sound moved away no longer answers");
 }
 
+
+/* ---------------------------------------------------------------- master --- */
+
+static g8_master_patch mpatch;
+static g8_master master;
+
+typedef struct {
+    note_log page[G8_PAGES];
+    uint32_t hash;
+    int n;
+} master_log;
+
+static uint32_t render_master(float seconds, master_log *g, float *peak, int *most)
+{
+    size_t total = (size_t)(seconds * SR), done = 0;
+    float l[BLOCK], r[BLOCK], pk = 0.0f;
+    uint32_t h = 0x811c9dc5u;
+    int mv = 0, p;
+    memset(g, 0, sizeof *g);
+    g8_master_init(&master, &mpatch, SR);
+    for (p = 0; p < G8_PAGES; p++) {
+        g->page[p].hash = 0x811c9dc5u;
+        master.page[p].on_note = log_note;
+        master.page[p].on_note_ctx = &g->page[p];
+    }
+    while (done < total) {
+        uint32_t n = BLOCK, k;
+        int v;
+        if (total - done < n)
+            n = (uint32_t)(total - done);
+        g8_master_render(&master, l, r, n);
+        for (k = 0; k < n; k++) {
+            float a = fabsf(l[k]) > fabsf(r[k]) ? fabsf(l[k]) : fabsf(r[k]);
+            if (!(a <= 1.0f))
+                pk = 2.0f;
+            else if (a > pk)
+                pk = a;
+        }
+        h ^= hash_floats(l, n);
+        h *= 0x01000193u;
+        h ^= hash_floats(r, n);
+        h *= 0x01000193u;
+        v = g8_pool_active(&master.pool);
+        if (v > mv)
+            mv = v;
+        done += n;
+    }
+    g->hash = 0x811c9dc5u;
+    for (p = 0; p < G8_PAGES; p++) {
+        hash_u32(&g->hash, g->page[p].hash);
+        g->n += g->page[p].n;
+    }
+    *peak = pk;
+    *most = mv;
+    return h;
+}
+
+static void test_master(void)
+{
+    master_log g, g2;
+    float pk, pk2;
+    int most, most2;
+    uint32_t h1, h2;
+    printf("master\n");
+    g8_master_patch_default(&mpatch);
+    h1 = render_master(20.0f, &g, &pk, &most);
+    h2 = render_master(20.0f, &g2, &pk2, &most2);
+    printf("  default, 20 s: notes by page %d %d %d %d; kicks %u %u; %d voices at most; peak %.3f\n", g.page[0].n,
+           g.page[1].n, g.page[2].n, g.page[3].n, (unsigned)master.kicks[1], (unsigned)master.kicks[2], most, pk);
+    check(h1 == h2 && g.hash == g2.hash, "the same canvas renders the same twice");
+    check(pk > 0.05f && pk <= 1.0f, "it sounds, finite and within full scale");
+    check(g.page[0].n > 0, "the running page plays on the clock");
+    check(g.page[1].n > 0 && g.page[2].n > 0, "listening pages play when ripples from other pages reach them");
+    check(g.page[3].n == 0, "a page switched off is silent");
+    check(master.kicks[0] == 0, "a running page does not listen");
+    check(most <= G8_MASTER_VOICES, "all pages stay within the shared voice cap");
+    record("master/default/audio", h1);
+    record("master/default/notes", g.hash);
+
+    /* page 2 moved out of everyone's reach: nothing reaches it */
+    mpatch.slot[2].x = 390.0f;
+    mpatch.slot[2].y = 230.0f;
+    mpatch.slot[1].x = -390.0f;
+    mpatch.slot[1].y = -230.0f;
+    render_master(20.0f, &g2, &pk, &most);
+    printf("  page 2 far away: its notes %d (were %d)\n", g2.page[2].n, g.page[2].n);
+    check(g2.page[2].n == 0, "a page beyond every reach stays quiet");
+
+    /* stopped: nothing on the clock, so nothing ripples */
+    g8_master_patch_default(&mpatch);
+    g8_master_init(&master, &mpatch, SR);
+    {
+        float l[BLOCK], r[BLOCK];
+        int i, any = 0;
+        master.running = 0;
+        for (i = 0; i < 200; i++) {
+            uint32_t k;
+            g8_master_render(&master, l, r, BLOCK);
+            for (k = 0; k < BLOCK; k++)
+                any |= l[k] != 0.0f || r[k] != 0.0f;
+        }
+        check(!any, "stopped, the canvas is silent");
+    }
+}
+
 static int compare_golden(const char *path, int update)
 {
     FILE *f;
@@ -431,6 +538,7 @@ int main(int argc, char **argv)
     test_math();
     test_fm();
     test_page();
+    test_master();
     failures += compare_golden(golden, update);
     printf(failures ? "core: %d FAILED\n" : "core: all passed\n", failures);
     return failures != 0;

@@ -74,6 +74,58 @@ void g8_patch_default(g8_patch *p)
         sound_put(&p->sound[i], fm, (uint8_t)(101 + i), POS[i][0], POS[i][1], VOICE[i]);
 }
 
+void g8_patch_preset(g8_patch *p, int which)
+{
+    static const float LOW[4][8] = {
+        {0.0667f, 0.12f, -1, 0.2f, -1, -1, -1, 0.8f},   /* soft: ratio 1 */
+        {0.0f, 0.25f, -1, 0.3f, -1, -1, -1, -1},        /* ratio 0.5 */
+        {0.2f, 0.2f, -1, -1, -1, -1, -1, -1},           /* ratio 2 */
+        {0.0667f, 0.3f, -1, -1, 0.25f, -1, -1, -1},     /* ratio 1, slow attack */
+    };
+    static const float LOW_POS[4][2] = {{-60.0f, -90.0f}, {70.0f, -60.0f}, {20.0f, 60.0f}, {200.0f, -120.0f}};
+    static const float BELL[5][8] = {
+        {-1, 0.35f, -1, -1, -1, -1, -1, -1},            /* ratio 3.5 */
+        {0.8667f, 0.2f, -1, -1, -1, 0.9f, -1, 0.85f},   /* ratio 7, long */
+        {0.6f, 0.15f, -1, -1, -1, -1, -1, -1},          /* ratio 5 */
+        {-1, 0.25f, -1, -1, -1, -1, -1, 0.85f},         /* ratio 3.5, long */
+        {0.2f, 0.3f, -1, -1, -1, -1, -1, -1},           /* ratio 2 */
+    };
+    static const float BELL_POS[5][2] = {{10.0f, 100.0f}, {130.0f, 20.0f}, {60.0f, -40.0f}, {-90.0f, 120.0f}, {-70.0f, -80.0f}};
+    int i, fm = 0;
+    g8_patch_default(p);
+    if (which == 0)
+        return;
+    for (i = 0; i < G8_PAGE_SOUNDS; i++)
+        p->sound[i].type = -1;
+    p->field[2].type = -1;
+    if (which == 1 || which == 3) {
+        p->field[0].axis_min[1] = 36.0f;   /* a lower pitch range */
+        p->field[0].axis_max[1] = 72.0f;
+        p->field[1].x = 0.0f;
+        p->field[1].y = -20.0f;
+        p->field[1].w = p->field[1].h = 300.0f;
+        p->field[1].hnd[0] = 0.375f;       /* 3 of 8 */
+        p->field[1].hnd[1] = 6.0f / 14.0f;
+        for (i = 0; i < 4; i++)
+            sound_put(&p->sound[i], fm, (uint8_t)(101 + i), LOW_POS[i][0] * (which == 3 ? -1.0f : 1.0f), LOW_POS[i][1],
+                      LOW[i]);
+    } else {
+        p->field[0].axis_min[1] = 60.0f;   /* a higher one */
+        p->field[0].axis_max[1] = 96.0f;
+        p->field[1].x = 60.0f;
+        p->field[1].y = 40.0f;
+        p->field[1].w = p->field[1].h = 260.0f;
+        p->field[1].hnd[0] = 0.19f;        /* 3 of 16 */
+        p->field[2].type = (int8_t)g8_field_type_find("PROB");
+        p->field[2].x = 100.0f;
+        p->field[2].y = 80.0f;
+        p->field[2].w = p->field[2].h = 160.0f;
+        p->field[2].hnd[0] = 0.5f;
+        for (i = 0; i < 5; i++)
+            sound_put(&p->sound[i], fm, (uint8_t)(101 + i), BELL_POS[i][0], BELL_POS[i][1], BELL[i]);
+    }
+}
+
 /* -------------------------------------------------------------- geometry --- */
 
 float g8_field_depth(const g8_field *f, int shape, float px, float py)
@@ -94,8 +146,22 @@ float g8_field_depth(const g8_field *f, int shape, float px, float py)
 
 void g8_page_init(g8_page *pg, g8_patch *p, float sr, int voices)
 {
+    g8_pool_init(&pg->own_pool, voices);
+    g8_page_init_shared(pg, p, sr, &pg->own_pool, 0);
+}
+
+void g8_page_init_shared(g8_page *pg, g8_patch *p, float sr, g8_pool *pool, int base)
+{
     int i;
     pg->patch = p;
+    pg->pool = pool;
+    pg->base = (int8_t)base;
+    pg->listen = 0;
+    pg->steps = 0;
+    pg->nkick = 0;
+    pg->out = 0;
+    pg->kick_vel = 1.0f;
+    pg->kick_chain = 0;
     pg->sr = sr;
     pg->sample = 0;
     pg->tick = 0;
@@ -103,7 +169,6 @@ void g8_page_init(g8_page *pg, g8_patch *p, float sr, int voices)
     pg->running = 1;
     pg->nev = 0;
     pg->on_note = 0;
-    g8_pool_init(&pg->pool, voices);
     for (i = 0; i < G8_RIPPLES; i++)
         pg->rip[i].live = 0;
     for (i = 0; i < G8_PAGE_SOUNDS; i++) {
@@ -119,13 +184,47 @@ void g8_page_init(g8_page *pg, g8_patch *p, float sr, int voices)
 void g8_page_silence(g8_page *pg)
 {
     int i;
-    g8_pool_silence(&pg->pool);
+    g8_pool_silence(pg->pool);
     for (i = 0; i < G8_RIPPLES; i++)
         pg->rip[i].live = 0;
     pg->nev = 0;
+    pg->nkick = 0;
 }
 
-int g8_page_voices(const g8_page *pg) { return g8_pool_active(&pg->pool); }
+void g8_page_idle(g8_page *pg, uint32_t n)
+{
+    float tps = g8_clampf(pg->patch->tempo, 20.0f, 300.0f) * (float)G8_PPQ / (60.0f * pg->sr), whole;
+    int i;
+    for (i = 0; i < pg->pool->cap; i++) {
+        g8_voice *v = &pg->pool->v[i];
+        int o = v->owner - pg->base;
+        if (v->stage && o >= 0 && o < G8_PAGE_SOUNDS)
+            v->stage = 0;
+    }
+    for (i = 0; i < G8_RIPPLES; i++)
+        pg->rip[i].live = 0;
+    pg->nev = 0;
+    pg->nkick = 0;
+    pg->out = 0;
+    pg->sample += n;
+    pg->tfrac += (float)n * tps;
+    whole = (float)g8_floor_i(pg->tfrac);
+    pg->tick += (uint32_t)whole;
+    pg->tfrac -= whole;
+}
+
+int g8_page_voices(const g8_page *pg) { return g8_pool_active(pg->pool); }
+
+void g8_page_kick(g8_page *pg, uint32_t at, float vel, int chain)
+{
+    g8_kick *k;
+    if (pg->nkick >= G8_KICKS)
+        return;
+    k = &pg->kick[pg->nkick++];
+    k->at = at;
+    k->vel = vel;
+    k->chain = (uint8_t)chain;
+}
 
 static float ripple_speed(const g8_page *pg)   /* world units a sample */
 {
@@ -161,7 +260,7 @@ void g8_page_key_off(g8_page *pg, int sound, float note)
     int t;
     if (sound < 0 || sound >= G8_PAGE_SOUNDS || (t = pg->patch->sound[sound].type) < 0)
         return;
-    g8_pool_off(&pg->pool, g8_sound_types[t], sound, note);
+    g8_pool_off(pg->pool, g8_sound_types[t], pg->base + sound, note);
 }
 
 void g8_emit(const g8_field_ctx *c, int sound, uint32_t tick, int32_t degree, float vel, uint32_t dur_ticks)
@@ -177,9 +276,9 @@ void g8_emit(const g8_field_ctx *c, int sound, uint32_t tick, int32_t degree, fl
     d = (float)dur_ticks / pg->tps;
     e->dur = d < 1.0f ? 1u : (uint32_t)d;
     e->pitch = (float)g8_index_midi(pg->srt[sound].root_index + degree, pg->patch->root, sc);
-    e->vel = vel;
+    e->vel = vel * pg->kick_vel;
     e->sound = (int8_t)sound;
-    e->chain = 0;
+    e->chain = pg->kick_chain;
     e->held = 0;
 }
 
@@ -257,6 +356,7 @@ static void generate(g8_page *pg)
         pg->srt[i].driven = 0;
         pg->srt[i].ntrans = 0;
     }
+
     for (j = 0; j < G8_PAGE_FIELDS; j++) {
         const g8_field *f = &p->field[j];
         const g8_field_type *t;
@@ -285,8 +385,9 @@ static void generate(g8_page *pg)
                 rt->ntrans++;
             }
         }
-        if (t->role == G8_ROLE_GENERATOR && nm && pg->running) {
+        if (t->role == G8_ROLE_GENERATOR && nm) {
             g8_field_ctx c;
+            int k;
             c.page = pg;
             c.seed = p->seed;
             c.id = f->id;
@@ -294,7 +395,20 @@ static void generate(g8_page *pg)
             c.t0 = pg->t0;
             c.f0 = pg->f0;
             c.len = pg->len;
-            t->schedule(&c, m, nm);
+            if (!pg->listen) {
+                if (pg->running)
+                    t->schedule(&c, m, nm);
+            } else if (t->step) {
+                for (k = 0; k < pg->nkick; k++) {   /* each kick turns it one step, at the kick's moment */
+                    int32_t off = (int32_t)(pg->kick[k].at - pg->s0);
+                    float tt = pg->f0 + (float)(off < 0 ? 0 : off) * pg->tps;
+                    pg->kick_vel = pg->kick[k].vel;
+                    pg->kick_chain = pg->kick[k].chain;
+                    t->step(&c, m, nm, pg->steps + (uint32_t)k, pg->t0 + (uint32_t)g8_floor_i(tt));
+                }
+                pg->kick_vel = 1.0f;
+                pg->kick_chain = 0;
+            }
         }
     }
 }
@@ -309,40 +423,21 @@ static void ripple_arrivals(g8_page *pg, uint32_t n)
     int i, j;
     for (i = 0; i < G8_RIPPLES; i++) {
         g8_ripple *r = &pg->rip[i];
-        float r_end;
-        if (!r->live)
+        if (!g8_ripple_travels(r, pg->s0, sps))
             continue;
-        if ((float)(pg->s0 - r->born) * sps > r->max_r) {
-            r->live = 0;
-            continue;
-        }
-        r_end = (float)(pg->s0 + n - r->born) * sps;
         for (j = 0; j < G8_PAGE_SOUNDS; j++) {
             const g8_sound *s = &p->sound[j];
             g8_sound_rt *rt = &pg->srt[j];
-            float dx, dy, d, vel;
+            float d, vel;
             uint32_t at;
             int32_t off;
             g8_event *e;
-            if (s->type < 0 || j == r->emitter || (r->hit >> j & 1u) || rt->driven)
+            if (s->type < 0 || rt->driven || !g8_ripple_reaches(r, j, s->x, s->y, pg->s0, n, sps, &at, &d))
                 continue;
-            dx = s->x - r->x;
-            dy = s->y - r->y;
-            d = g8_sqrt(dx * dx + dy * dy);
-            if (d > r_end)
-                continue;
-            r->hit |= (uint8_t)(1u << j);
-            if (d > r->max_r)
-                continue;
-            at = r->born + (uint32_t)(d / sps);
             off = (int32_t)(at - pg->s0);
-            if (off < 0) {
-                off = 0;
-                at = pg->s0;
-            }
             if (rt->answered && (float)(int32_t)(at - rt->last_ripple) < refr)
                 continue;
-            vel = r->vel * (1.0f - r->falloff * (d / r->max_r)) * 0.9f;
+            vel = g8_ripple_vel(r, d);
             if (vel < 0.05f || !(e = event_new(pg)))
                 continue;
             rt->answered = 1;
@@ -409,29 +504,9 @@ static void ripple_emit(g8_page *pg, int sound, uint32_t at, float vel, int chai
 {
     const g8_sound *s = &pg->patch->sound[sound];
     const g8_sound_rt *rt = &pg->srt[sound];
-    g8_ripple *r = 0;
-    int i;
     if (chain >= G8_MAX_CHAIN || rt->reach <= 0.0f)
         return;
-    for (i = 0; i < G8_RIPPLES && !r; i++)
-        if (!pg->rip[i].live)
-            r = &pg->rip[i];
-    if (!r) {   /* all travelling: the oldest gives way */
-        r = &pg->rip[0];
-        for (i = 1; i < G8_RIPPLES; i++)
-            if ((int32_t)(pg->rip[i].born - r->born) < 0)
-                r = &pg->rip[i];
-    }
-    r->x = s->x;
-    r->y = s->y;
-    r->born = at;
-    r->max_r = rt->reach * s->size;
-    r->vel = vel;
-    r->falloff = 1.0f;
-    r->emitter = (int8_t)sound;
-    r->chain = (uint8_t)chain;
-    r->hit = 0;
-    r->live = 1;
+    g8_ripple_start(g8_ripple_slot(pg->rip, G8_RIPPLES), s->x, s->y, at, rt->reach * s->size, vel, sound, chain);
 }
 
 static void start(g8_page *pg, const g8_event *e, uint32_t pos)
@@ -443,8 +518,8 @@ static void start(g8_page *pg, const g8_event *e, uint32_t pos)
     if (s->type < 0)
         return;
     t = g8_sound_types[s->type];
-    v = g8_pool_pick(&pg->pool);
-    g8_pool_start(&pg->pool, v, t, pg->srt[e->sound].coef, pg->sr, e->sound, e->pitch, e->vel);
+    v = g8_pool_pick(pg->pool);
+    g8_pool_start(pg->pool, v, t, pg->srt[e->sound].coef, pg->sr, pg->base + e->sound, e->pitch, e->vel);
     if (!e->held) {
         v->timed = 1;
         v->off_at = at + (e->dur ? e->dur : 1u);
@@ -452,6 +527,12 @@ static void start(g8_page *pg, const g8_event *e, uint32_t pos)
     pg->notes[e->sound]++;
     pg->last_vel[e->sound] = e->vel;
     ripple_emit(pg, e->sound, at, e->vel, e->chain);
+    if (!pg->out || e->vel > pg->out_vel) {
+        pg->out = 1;
+        pg->out_at = at;
+        pg->out_vel = e->vel;
+        pg->out_chain = e->chain;
+    }
     if (pg->on_note)
         pg->on_note(pg->on_note_ctx, e->sound, at, e->pitch, e->vel, e->chain);
 }
@@ -462,25 +543,26 @@ static void voices(g8_page *pg, float *l, float *r, uint32_t a, uint32_t b, uint
 {
     float inv = 1.0f / (float)n;
     int i;
-    for (i = 0; i < pg->pool.cap; i++) {
-        g8_voice *v = &pg->pool.v[i];
+    for (i = 0; i < pg->pool->cap; i++) {
+        g8_voice *v = &pg->pool->v[i];
         const g8_sound *s;
         const g8_sound_rt *rt;
         float l0, r0, dl, dr;
         uint32_t k, len = b - a;
-        if (!v->stage)
+        int o = v->owner - pg->base;
+        if (!v->stage || o < 0 || o >= G8_PAGE_SOUNDS)
             continue;
-        s = &pg->patch->sound[v->owner];
+        s = &pg->patch->sound[o];
         if (s->type < 0) {
             v->stage = 0;
             continue;
         }
-        rt = &pg->srt[v->owner];
+        rt = &pg->srt[o];
         for (k = 0; k < len; k++)
             pg->tmp[k] = 0.0f;
         g8_sound_types[s->type]->render(v, rt->coef, pg->tmp, len);
-        dl = (gl[v->owner] - rt->gl) * inv;
-        dr = (gr[v->owner] - rt->gr) * inv;
+        dl = (gl[o] - rt->gl) * inv;
+        dr = (gr[o] - rt->gr) * inv;
         l0 = rt->gl + dl * (float)(a + 1u);
         r0 = rt->gr + dr * (float)(a + 1u);
         for (k = 0; k < len; k++) {
@@ -493,6 +575,32 @@ static void voices(g8_page *pg, float *l, float *r, uint32_t a, uint32_t b, uint
 }
 
 void g8_page_render(g8_page *pg, float *l, float *r, uint32_t n)
+{
+    if (n > G8_BLOCK_MAX)
+        n = G8_BLOCK_MAX;
+    g8_page_mix(pg, l, r, n);
+    g8_master_out(l, r, n);
+}
+
+void g8_master_out(float *l, float *r, uint32_t n)
+{
+    uint32_t k;
+    for (k = 0; k < n; k++) {   /* master level, then a gentle soft clip above 0.6 */
+        float a = l[k] * MASTER_GAIN, b = r[k] * MASTER_GAIN;
+        if (a > 0.6f)
+            a = 0.6f + 0.4f * g8_tanh((a - 0.6f) / 0.4f);
+        else if (a < -0.6f)
+            a = -0.6f - 0.4f * g8_tanh((-a - 0.6f) / 0.4f);
+        if (b > 0.6f)
+            b = 0.6f + 0.4f * g8_tanh((b - 0.6f) / 0.4f);
+        else if (b < -0.6f)
+            b = -0.6f - 0.4f * g8_tanh((-b - 0.6f) / 0.4f);
+        l[k] = a;
+        r[k] = b;
+    }
+}
+
+void g8_page_mix(g8_page *pg, float *l, float *r, uint32_t n)
 {
     g8_patch *p = pg->patch;
     float gl[G8_PAGE_SOUNDS], gr[G8_PAGE_SOUNDS], whole;
@@ -511,8 +619,11 @@ void g8_page_render(g8_page *pg, float *l, float *r, uint32_t n)
     pg->tps = p->tempo * (float)G8_PPQ / (60.0f * pg->sr);
     pg->len = (float)n * pg->tps;
 
+    pg->out = 0;
     place(pg);
     generate(pg);
+    pg->steps += pg->nkick;
+    pg->nkick = 0;
     ripple_arrivals(pg, n);
     transform_and_sort(pg, n);
 
@@ -525,20 +636,25 @@ void g8_page_render(g8_page *pg, float *l, float *r, uint32_t n)
         l[k] = r[k] = 0.0f;
     while (pos < n) {
         uint32_t next = n;
-        for (i = 0; i < pg->pool.cap; i++) {   /* gates that close now, before notes that start now */
-            g8_voice *v = &pg->pool.v[i];
+        for (i = 0; i < pg->pool->cap; i++) {   /* gates that close now, before notes that start now */
+            g8_voice *v = &pg->pool->v[i];
+            int o = v->owner - pg->base;
+            if (o < 0 || o >= G8_PAGE_SOUNDS)
+                continue;
             if (v->stage && v->gate && v->timed && (int32_t)(v->off_at - (pg->s0 + pos)) <= 0) {
                 v->gate = 0;
-                g8_sound_types[p->sound[v->owner].type < 0 ? 0 : p->sound[v->owner].type]->note_off(v);
+                g8_sound_types[p->sound[o].type < 0 ? 0 : p->sound[o].type]->note_off(v);
             }
         }
         while (ei < pg->nev && pg->ev_off[ei] <= pos)
             start(pg, &pg->ev[ei++], pos);
         if (ei < pg->nev)
             next = pg->ev_off[ei];
-        for (i = 0; i < pg->pool.cap; i++) {
-            const g8_voice *v = &pg->pool.v[i];
+        for (i = 0; i < pg->pool->cap; i++) {
+            const g8_voice *v = &pg->pool->v[i];
             int32_t d = (int32_t)(v->off_at - pg->s0);
+            if (v->owner - pg->base < 0 || v->owner - pg->base >= G8_PAGE_SOUNDS)
+                continue;
             if (v->stage && v->gate && v->timed && d > (int32_t)pos && d < (int32_t)next)
                 next = (uint32_t)d;
         }
@@ -549,19 +665,6 @@ void g8_page_render(g8_page *pg, float *l, float *r, uint32_t n)
     for (i = 0; i < G8_PAGE_SOUNDS; i++) {
         pg->srt[i].gl = gl[i];
         pg->srt[i].gr = gr[i];
-    }
-    for (k = 0; k < n; k++) {   /* master level, then a gentle soft clip above 0.6 */
-        float a = l[k] * MASTER_GAIN, b = r[k] * MASTER_GAIN;
-        if (a > 0.6f)
-            a = 0.6f + 0.4f * g8_tanh((a - 0.6f) / 0.4f);
-        else if (a < -0.6f)
-            a = -0.6f - 0.4f * g8_tanh((-a - 0.6f) / 0.4f);
-        if (b > 0.6f)
-            b = 0.6f + 0.4f * g8_tanh((b - 0.6f) / 0.4f);
-        else if (b < -0.6f)
-            b = -0.6f - 0.4f * g8_tanh((-b - 0.6f) / 0.4f);
-        l[k] = a;
-        r[k] = b;
     }
     pg->sample += n;
     pg->tfrac += pg->len;

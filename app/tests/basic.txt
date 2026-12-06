@@ -1,6 +1,6 @@
 # GENER8-FM1 in fm1-base's host simulator (tests/run_tests.sh runs it):
 #   app/build/host/gener8_host app/tests/basic.txt OUTDIR
-# Objects: fields 0 XY, 1 PULSE, 2 PROB; sounds 6..11 (FM 1..6).
+# Objects: fields 0 XY, 1 PULSE, 2 PROB; sounds 6..11 (FM 1..6). Pages 1 RUN, 2 and 3 LISTEN, 4 OFF.
 wait 600
 shot boot.png
 expect mode 0
@@ -10,6 +10,11 @@ expect running 1
 wait 8000
 expect played 63
 shot playing.png
+# ripples from page 1 reach pages 2 and 3, which step and play; page 4 is off
+expect kicks1 0
+expect kicks2 25
+expect kicks3 14
+expect pnotes4 0
 # PLAY stops the generators; the voices ring out and fall silent
 tap PLAY
 wait 30
@@ -73,6 +78,29 @@ expect scale 7
 shot map.png
 tap GLO
 wait 30
+expect mode 8
+shot master.png
+# on the master, K4 turns the shown page's mode: page 1 RUN to LISTEN and back
+turn K4 1
+wait 30
+expect pmode 2
+turn K4 -1
+wait 30
+expect pmode 1
+# SELECT picks the page there; K1 moves it
+turn SELECT 1
+wait 30
+expect page 1
+turn K1 -2
+wait 30
+expect px -46
+turn SELECT -1
+wait 30
+expect page 0
+# GLO again: the global values
+tap GLO
+wait 30
+expect mode 9
 turn K1 30
 wait 50
 expect tempo 120
@@ -82,6 +110,14 @@ wait 30
 expect mode 2
 expect sel 6
 shot env.png
+# ALGORITHM shows the next page: page 2, low and slow
+turn ALGO 1
+wait 30
+expect page 1
+shot page2.png
+turn ALGO -1
+wait 30
+expect page 0
 # octaves move the keys
 tap OCT+
 wait 30
