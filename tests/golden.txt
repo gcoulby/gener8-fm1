@@ -4,3 +4,7 @@ fm/default/one b900febe
 fm/default/chord d56b8184
 fm/default/steal e4627c5c
 fm/soft-sustain/one 8f09441f
+page/default/audio cbb179c8
+page/default/notes f790e9fb
+page/stopped/key 10021ca5
+page/stopped/key-notes 3e4424c1

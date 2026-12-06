@@ -5,7 +5,7 @@ usb_manufacturer = "GENER8"
 usb_product = "GENER8 FM-1"
 ble = false                    # no Bluetooth
 include = ["../core"]          # the engine core (core/: plain C99, no FM-1)
-o2 = ["../core/*.c"]           # the engine at -O2, compiled apart
+o2 = ["../core/*.c", "../core/fields/*.c", "../core/sounds/*.c"]           # the engine at -O2, compiled apart
 words = "words.tsv"
 # the site
 tagline = "generative music where layout is the patch"

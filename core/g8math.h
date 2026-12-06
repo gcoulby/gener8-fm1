@@ -25,6 +25,27 @@ float g8_exp2(float x);
 /* e^x */
 static inline float g8_exp(float x) { return g8_exp2(x * G8_LOG2E); }
 
+/* Square root, x >= 0 (0 for x <= 0). */
+float g8_sqrt(float x);
+
+/* The angle of the vector (x, y) in turns, in (-1/2, 1/2], as atan2(y, x) / 2 pi. */
+float g8_atan2_turns(float y, float x);
+
+/* A smooth saturator: x(27 + x^2) / (27 + 9x^2), clamped at +-3 where it reaches +-1. */
+static inline float g8_tanh(float x)
+{
+    float x2;
+    if (x > 3.0f)
+        return 1.0f;
+    if (x < -3.0f)
+        return -1.0f;
+    x2 = x * x;
+    return x * (27.0f + x2) / (27.0f + 9.0f * x2);
+}
+
+/* Decibels to gain. */
+static inline float g8_db_gain(float db) { return g8_exp2(db * (1.0f / 6.0205999f)); }
+
 /* MIDI note number to Hz, A4 = 440 Hz. */
 static inline float g8_midi_hz(float m) { return 440.0f * g8_exp2((m - 69.0f) * (1.0f / 12.0f)); }
 

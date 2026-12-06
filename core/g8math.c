@@ -66,3 +66,40 @@ float g8_exp2(float x)
     scale.u = (uint32_t)(n + 127) << 23;
     return sum * scale.f;
 }
+
+float g8_sqrt(float x)
+{
+    union {
+        float f;
+        uint32_t u;
+    } g;
+    float y;
+    if (!(x > 0.0f))
+        return 0.0f;
+    g.f = x;
+    g.u = 0x1fbd1df5u + (g.u >> 1); /* about sqrt(x), from the exponent bits */
+    y = g.f;
+    y = 0.5f * (y + x / y);
+    y = 0.5f * (y + x / y);
+    y = 0.5f * (y + x / y);
+    return y;
+}
+
+/* atan(z) / 2 pi for |z| <= 1: a minimax polynomial, error about 1e-5 radians */
+static float atan_unit_turns(float z)
+{
+    float z2 = z * z;
+    float a = z * (0.9998660f + z2 * (-0.3302995f + z2 * (0.1801410f + z2 * (-0.0851330f + z2 * 0.0208351f))));
+    return a * (1.0f / G8_TAU);
+}
+
+float g8_atan2_turns(float y, float x)
+{
+    float ax = x < 0.0f ? -x : x, ay = y < 0.0f ? -y : y, a;
+    if (ax == 0.0f && ay == 0.0f)
+        return 0.0f;
+    a = ay <= ax ? atan_unit_turns(ay / ax) : 0.25f - atan_unit_turns(ax / ay);
+    if (x < 0.0f)
+        a = 0.5f - a;
+    return y < 0.0f ? -a : a;
+}

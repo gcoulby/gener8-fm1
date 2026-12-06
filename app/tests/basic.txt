@@ -1,87 +1,102 @@
 # GENER8-FM1 in fm1-base's host simulator (tests/run_tests.sh runs it):
-#   app/build/host/gener8-usb_host app/tests/basic.txt OUTDIR
+#   app/build/host/gener8_host app/tests/basic.txt OUTDIR
+# Objects: fields 0 XY, 1 PULSE, 2 PROB; sounds 6..11 (FM 1..6).
 wait 600
 shot boot.png
-expect page 0
+expect mode 0
+expect sel 6
+expect running 1
+# the page plays itself: the pulse plays FM 1 and 2, and their ripples reach the rest
+wait 8000
+expect played 63
+shot playing.png
+# PLAY stops the generators; the voices ring out and fall silent
+tap PLAY
+wait 30
+expect running 0
+wait 7000
 expect voices 0
-# a key plays the FM sound: F3 + 7 = C4
+# a key plays the selected sound, FM 1, and only it while stopped: its neighbours are out of reach
 key 7 down 100
-wait 50
-expect note 60
-expect notes 1
-expect voices 1
+wait 40
+expect notes0 17
 expect midi_out 1
-shot key.png
 key 7 up
-wait 50
-# a chord: three voices, with the first note still in its release
-key 0 down 90
+wait 1500
+# SELECT steps through the objects in the layer; FM 2's ripple reaches FM 3 and FM 5
+turn SELECT 1
+wait 30
+expect sel 7
 key 4 down 90
-key 7 down 90
-wait 50
-expect voices 4
-key 0 up
+wait 40
 key 4 up
-key 7 up
-# the knobs turn the operators page: K1 ratio, K2 index
+wait 1500
+expect notes2 14
+shot key-ripple.png
+# HOME places: K1 moves the selected sound right, K2 up, 8 units a detent
 turn K1 5
-wait 100
-expect u0 450
+wait 50
+expect x -80
 expect dirty 1
-turn K2 -3
-wait 100
-expect u1 270
-shot operators.png
-# ENV shows the amp page; K4 there is the release
+turn K2 -2
+wait 50
+expect y -26
+# EDIT shows its operators: K1 is the ratio
+tap EDIT
+wait 30
+expect mode 1
+turn K1 3
+wait 50
+expect u0 97
+shot edit.png
+# ARP goes to the generators: the pulse; K1 its hits
+tap ARP
+wait 30
+expect mode 3
+expect sel 1
+expect h0 313
+turn K1 3
+wait 50
+expect h0 373
+shot pulse.png
+# SEQ: the transformers; SEL: the map and key; GLO: the tempo
+tap SEQ
+wait 30
+expect sel 2
+tap SEL
+wait 30
+expect mode 5
+expect sel 0
+turn K2 1
+wait 50
+expect scale 7
+shot map.png
+tap GLO
+wait 30
+turn K1 30
+wait 50
+expect tempo 120
+# ENV picks a sound again
 tap ENV
 wait 30
-expect page 1
-turn K4 -10
-wait 100
-expect u7 726
-shot amp.png
-# HOME goes back to the operators
-tap HOME
-wait 30
-expect page 0
-# octaves: OCT+ moves the keys up
+expect mode 2
+expect sel 6
+shot env.png
+# octaves move the keys
 tap OCT+
 wait 30
 expect octave 1
-key 7 down 100
-wait 30
-expect note 72
-key 7 up
-# MIDI in plays too
-midi 90 45 64
-wait 30
-expect note 69
-wav note.wav
-wait 400
-wavstop
-expect peak_db_min -40
-midi 80 45 00
-# settings survive a reboot once saved
+# saved, the page survives a restart
 tap SAVE
-wait 30
+wait 100
 expect dirty 0
-expect store_writes 1
 reboot
 wait 600
-expect page 0
-expect octave 1
-expect u0 450
-expect u7 726
-# eight keys at once: all eight voices, and the render stays inside its block's time
-key 0 down 100
-key 2 down 100
-key 4 down 100
-key 5 down 100
-key 7 down 100
-key 9 down 100
-key 11 down 100
-key 12 down 100
-wait 100
-expect voices 8
-shot eight.png
-wait 400
+expect tempo 120
+expect scale 7
+expect mode 2
+expect running 0
+tap PLAY
+wait 3000
+expect running 1
+shot after-reboot.png

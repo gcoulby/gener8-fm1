@@ -1,110 +1,102 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 Graham Coulby */
-/* GENER8-FM1, M1: one page frame, the four knobs on two pages of parameters,
- * an FM sound played from the keys, and the render's own load (average and
- * peak) on the screen. Part of fm1-base's unity build (device/unity.c,
- * host/plat_host.c), after the platform: gfx.c and announce.c are in scope.
- * The engine is in core/, compiled apart. */
-#include "fm.h"
+/* GENER8-FM1: one page of Gener8 on the FM-1. Fields and sounds on a small
+ * canvas, edited with the encoders: SELECT picks an object, K1..K4 turn the
+ * four values the knob page shows, and the buttons pick the layer (role) or
+ * page of knobs. The engine is core/page.c, compiled apart; this file is the
+ * screen, the controls and the audio interrupt's glue. Part of fm1-base's
+ * unity build (device/unity.c, host/plat_host.c), after the platform: gfx.c
+ * and announce.c are in scope. */
+#include "field.h"
+#include "fields/pulse.h"
 #include "g8math.h"
+#include "music.h"
+#include "page.h"
+#include "sound.h"
 
 /* ------------------------------------------------------------- colours --- */
-/* Gener8's: the background, the ink, and one colour per role (src/ui/theme.ts) */
+/* Gener8's (src/ui/theme.ts): the background, the ink, and one colour per role */
 #define C_BG RGB(11, 11, 14)
 #define C_INK RGB(233, 228, 218)
 #define C_INK_DIM RGB(110, 107, 102)
 #define C_FAINT RGB(32, 32, 37)
-#define C_SOUND RGB(243, 233, 216)
 #define C_GEN RGB(240, 168, 48)
+#define C_TRANS RGB(60, 200, 180)
+#define C_FX RGB(154, 124, 240)
+#define C_MAP RGB(150, 176, 204)
+#define C_WARN RGB(255, 96, 80)
 
-/* ---------------------------------------------------------- parameters --- */
-/* each knob turns a position u in 0..1; the value follows the parameter's curve */
-typedef struct {
-    const char *label;
-    float min, max;
-    float log2_ratio;                    /* log2(max / min) for an exponential curve, 0 for linear */
-    float u_default;                     /* u of Gener8's default value */
-    uint8_t unit;                        /* how the value is written */
-} param_spec;
+static const uint16_t ROLE_COLOUR[G8_NROLES] = {C_GEN, C_TRANS, C_FX, C_MAP};
 
-enum { U_PLAIN, U_TIME, U_PCT };
-
-static const param_spec SPEC[G8_FM_NPARAMS] = {
-    [G8_FM_RATIO] = {"RATIO", 0.5f, 8.0f, 0.0f, 0.4f, U_PLAIN},
-    [G8_FM_INDEX] = {"INDEX", 0.0f, 10.0f, 0.0f, 0.3f, U_PLAIN},
-    [G8_FM_IDECAY] = {"I.DECAY", 0.02f, 6.0f, 8.228819f, 0.596303f, U_TIME},
-    [G8_FM_IFLOOR] = {"I.FLOOR", 0.0f, 1.0f, 0.0f, 0.05f, U_PCT},
-    [G8_FM_ATTACK] = {"ATTACK", 0.001f, 4.0f, 11.965784f, 0.083572f, U_TIME},
-    [G8_FM_DECAY] = {"DECAY", 0.01f, 8.0f, 9.643856f, 0.825998f, U_TIME},
-    [G8_FM_SUSTAIN] = {"SUSTAIN", 0.0f, 1.0f, 0.0f, 0.0f, U_PCT},
-    [G8_FM_RELEASE] = {"RELEASE", 0.01f, 10.0f, 9.965784f, 0.825701f, U_TIME},
+/* each sound its own hue, so the eye can follow which one played and where its ripple goes */
+static const uint16_t SOUND_COLOUR[G8_PAGE_SOUNDS] = {
+    RGB(243, 233, 216), RGB(255, 122, 102), RGB(98, 176, 255),
+    RGB(170, 222, 92),  RGB(238, 120, 200), RGB(250, 236, 120),
 };
 
-static float param_value(int i, float u)
-{
-    const param_spec *s = &SPEC[i];
-    if (s->log2_ratio > 0.0f)
-        return s->min * g8_exp2(u * s->log2_ratio);
-    return s->min + (s->max - s->min) * u;
-}
+/* ------------------------------------------------------- knob pages --- */
+/* A knob page is a layer of the page (one role) or a set of values. The
+ * buttons on the right pick the layer: SEL the map and key, ENV a sound's
+ * envelope, LFO motion, FX the effects. HOME places things, EDIT turns the
+ * selected object's own values, ARP and SEQ go to the generators and
+ * transformers, GLO holds the tempo. */
+enum { M_PLACE, M_EDIT, M_ENV, M_GEN, M_TRANS, M_MAP, M_LFO, M_FX, M_GLO, NMODES };
 
-/* knob pages: the page buttons choose which four parameters K1..K4 turn */
-typedef struct {
+static const struct {
     const char *name;
-    uint8_t button;                      /* plat.h B_* */
-    uint8_t param[4];
-} knob_page;
-
-static const knob_page PAGES[] = {
-    {"OPERATORS", B_HOME, {G8_FM_RATIO, G8_FM_INDEX, G8_FM_IDECAY, G8_FM_IFLOOR}},
-    {"AMP", B_ENV, {G8_FM_ATTACK, G8_FM_DECAY, G8_FM_SUSTAIN, G8_FM_RELEASE}},
+    uint8_t button;
+} MODE[NMODES] = {
+    [M_PLACE] = {"PLACE", B_HOME}, [M_EDIT] = {"EDIT", B_EDIT},  [M_ENV] = {"ENVELOPE", B_ENV},
+    [M_GEN] = {"GENERATORS", B_ARP}, [M_TRANS] = {"TRANSFORM", B_SEQ}, [M_MAP] = {"MAP + KEY", B_SEL},
+    [M_LFO] = {"MOTION", B_LFO},   [M_FX] = {"FX", B_FX},        [M_GLO] = {"GLOBAL", B_GLO},
 };
-#define NPAGES (sizeof PAGES / sizeof PAGES[0])
+
+/* objects: the fields first, then the sounds */
+#define NOBJ (G8_PAGE_FIELDS + G8_PAGE_SOUNDS)
+#define IS_SOUND(o) ((o) >= G8_PAGE_FIELDS)
+#define SOUND_OF(o) ((o) - G8_PAGE_FIELDS)
 
 /* ------------------------------------------------------------- settings --- */
-#define SET_MAGIC 0x47384D31u            /* "G8M1": another magic loads defaults */
+#define SET_MAGIC 0x47384D32u            /* "G8M2": another magic loads the default page */
 typedef struct {
     uint32_t magic;
     int8_t octave;                       /* -2 .. +2 */
-    uint8_t page;                        /* knob page shown */
-    uint8_t rsv[2];
-    float u[G8_FM_NPARAMS];
+    uint8_t mode;                        /* knob page shown */
+    uint8_t sel;                         /* selected object */
+    uint8_t key_sound;                   /* the sound the keys play */
+    uint8_t running;
+    uint8_t rsv[3];
+    g8_patch patch;
 } settings_t;
 static settings_t set;
 static uint8_t set_dirty;
 
 /* --------------------------------------------------------------- engine --- */
-static g8_fm synth;                      /* the audio interrupt's alone */
-static g8_fm_params prm;                 /* written by the main loop, read by the render */
+static g8_page page;                     /* the audio interrupt's, but for set.patch, which the controls edit */
 
-/* note events from the main loop to the render: one writer, one reader */
+/* key notes from the main loop to the render: one writer, one reader */
 #define EVQ 32u
 static volatile uint32_t evq[EVQ];
 static volatile uint32_t evq_head, evq_tail;
+static volatile uint8_t keys_to;         /* the sound MIDI in plays */
 
-static void ev_push(int32_t note, uint32_t vel, int on)
+static void ev_push(int32_t note, uint32_t vel, int on, int sound)
 {
     uint32_t h = evq_head;
     if (h - evq_tail >= EVQ)
         return;                          /* full: the render is far behind; drop it */
-    evq[h % EVQ] = (uint32_t)note | vel << 8 | (uint32_t)(on != 0) << 16;
+    evq[h % EVQ] = (uint32_t)note | vel << 8 | (uint32_t)(on != 0) << 16 | (uint32_t)sound << 20;
     evq_head = h + 1u;
 }
 
-static volatile uint32_t notes_played;   /* note-ons the render has started: the screen pulses on each */
-static volatile int32_t last_note = -1;
-
 static void play(uint32_t e)
 {
-    int32_t note = (int32_t)(e & 0x7Fu);
-    uint32_t vel = (e >> 8) & 0x7Fu;
-    if (e >> 16 & 1u) {
-        g8_fm_note_on(&synth, note, (float)vel / 127.0f);
-        last_note = note;
-        notes_played++;
-    } else {
-        g8_fm_note_off(&synth, note);
-    }
+    int sound = (int)(e >> 20 & 15u);
+    float note = (float)(e & 0x7Fu);
+    if (e >> 16 & 1u)
+        g8_page_key_on(&page, sound, note, (float)((e >> 8) & 0x7Fu) / 127.0f);
+    else
+        g8_page_key_off(&page, sound, note);
 }
 
 static void midi_in(void)                /* audio interrupt: what came in over USB and TRS */
@@ -114,9 +106,9 @@ static void midi_in(void)                /* audio interrupt: what came in over U
     while (plat_midi_in(&pkt, &port)) {
         uint32_t st = (pkt >> 8) & 0xF0u, d1 = (pkt >> 16) & 0x7Fu, d2 = pkt >> 24;
         if (st == 0x90u && d2)
-            play(d1 | d2 << 8 | 1u << 16);
+            play(d1 | d2 << 8 | 1u << 16 | (uint32_t)keys_to << 20);
         else if (st == 0x80u || st == 0x90u)
-            play(d1);
+            play(d1 | (uint32_t)keys_to << 20);
     }
 }
 
@@ -125,13 +117,14 @@ static volatile uint32_t load_avg_q8;    /* average, x256 */
 static volatile uint32_t load_peak;      /* the highest since the screen last took it */
 static volatile uint32_t load_peak_all;  /* the highest since boot */
 static volatile int32_t voices_now;
+static volatile uint32_t notes_total;
 
-static float out_mono[APP_BLOCK];
+static float out_l[APP_BLOCK], out_r[APP_BLOCK];
 static float gain_now;                   /* glides to MASTER: no step at a block's edge */
 
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
-    uint32_t t0 = plat_ticks24(), i, cost, budget;
+    uint32_t t0 = plat_ticks24(), i, cost, budget, total = 0;
     float gain = (float)master_q12 / 4096.0f * 8300000.0f;
     if (n > APP_BLOCK)
         n = APP_BLOCK;
@@ -140,17 +133,17 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         evq_tail = evq_tail + 1u;
     }
     midi_in();
-    for (i = 0; i < n; i++)
-        out_mono[i] = 0.0f;
-    g8_fm_render(&synth, &prm, out_mono, n);
+    page.running = set.running;
+    g8_page_render(&page, out_l, out_r, n);
     for (i = 0; i < n; i++) {
-        float s;
         gain_now += (gain - gain_now) * 0.004f;
-        s = g8_clampf(out_mono[i] * 0.5f, -1.0f, 1.0f) * gain_now;
-        lr[2 * i] = (int32_t)s;
-        lr[2 * i + 1] = (int32_t)s;
+        lr[2 * i] = (int32_t)(out_l[i] * gain_now);
+        lr[2 * i + 1] = (int32_t)(out_r[i] * gain_now);
     }
-    voices_now = g8_fm_active(&synth);
+    voices_now = g8_page_voices(&page);
+    for (i = 0; i < G8_PAGE_SOUNDS; i++)
+        total += page.notes[i];
+    notes_total = total;
     /* tenths of a percent of the time this block lasts */
     budget = n * (uint32_t)(PLAT_TICKS_PER_US * 1000000u / 44100u);
     cost = (plat_ticks24() - t0) * 1000u / (budget ? budget : 1u);
@@ -164,42 +157,66 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 void app_panic(void)
 {
     evq_tail = evq_head;
-    g8_fm_silence(&synth);
+    g8_page_silence(&page);
 }
 
-static void params_apply(void)
+/* ------------------------------------------------------- the objects --- */
+static const g8_field_type *ftype(int o)
 {
-    int i;
-    for (i = 0; i < G8_FM_NPARAMS; i++)
-        prm.v[i] = param_value(i, set.u[i]);
+    const g8_field *f;
+    if (IS_SOUND(o))
+        return 0;
+    f = &set.patch.field[o];
+    return f->type < 0 ? 0 : g8_field_types[f->type];
 }
 
-static void settings_defaults(void)
+static int obj_exists(int o)
 {
-    int i;
-    set.magic = SET_MAGIC;
-    set.octave = 0;
-    set.page = 0;
-    for (i = 0; i < G8_FM_NPARAMS; i++)
-        set.u[i] = SPEC[i].u_default;
+    return IS_SOUND(o) ? set.patch.sound[SOUND_OF(o)].type >= 0 : set.patch.field[o].type >= 0;
 }
 
-static void settings_load(void)
+static uint16_t obj_colour(int o)
 {
-    int i, ok = plat_store_load(OBJ_SETTINGS, &set, sizeof set) == (int)sizeof set && set.magic == SET_MAGIC &&
-                set.octave >= -2 && set.octave <= 2 && set.page < NPAGES;
-    for (i = 0; ok && i < G8_FM_NPARAMS; i++)
-        ok = set.u[i] >= 0.0f && set.u[i] <= 1.0f;
-    if (!ok)
-        settings_defaults();
-    params_apply();
+    const g8_field_type *t = ftype(o);
+    if (IS_SOUND(o))
+        return SOUND_COLOUR[SOUND_OF(o)];
+    return t ? ROLE_COLOUR[t->role] : C_INK_DIM;
 }
 
-void app_init(void)
+/* which objects a knob page's SELECT steps through */
+static int obj_in_mode(int o, int mode)
 {
-    g8_math_init();
-    g8_fm_init(&synth, APP_SR);
-    settings_load();
+    const g8_field_type *t = ftype(o);
+    if (!obj_exists(o))
+        return 0;
+    switch (mode) {
+    case M_PLACE:
+    case M_EDIT:
+        return IS_SOUND(o) || t->role != G8_ROLE_MAP;
+    case M_ENV:
+        return IS_SOUND(o);
+    case M_GEN:
+        return t && t->role == G8_ROLE_GENERATOR;
+    case M_TRANS:
+        return t && t->role == G8_ROLE_TRANSFORMER;
+    case M_MAP:
+        return t && t->role == G8_ROLE_MAP;
+    case M_FX:
+        return t && t->role == G8_ROLE_FX;
+    default:
+        return 0;
+    }
+}
+
+static int obj_next(int from, int dir, int mode)
+{
+    int i, o = from;
+    for (i = 0; i < NOBJ; i++) {
+        o = (o + dir + NOBJ) % NOBJ;
+        if (obj_in_mode(o, mode))
+            return o;
+    }
+    return -1;
 }
 
 /* ------------------------------------------------------------------ text --- */
@@ -222,6 +239,22 @@ static void uint_text(uint32_t u, char *b)
     while (n)
         *b++ = t[--n];
     *b = 0;
+}
+
+static void uint_cat(char *b, uint32_t u)
+{
+    while (*b)
+        b++;
+    uint_text(u, b);
+}
+
+static void int_text(int32_t v, char *b)
+{
+    if (v < 0) {
+        *b++ = '-';
+        v = -v;
+    }
+    uint_text((uint32_t)v, b);
 }
 
 /* v with `dec` decimals (0..3), rounded */
@@ -251,12 +284,12 @@ static void fixed_text(float v, int dec, char *b)
     *b = 0;
 }
 
-static void value_text(int i, char *b)
+static void param_text(const g8_param_spec *s, float u, char *b)
 {
-    float v = prm.v[i];
+    float v = g8_param_value(s, u);
     b[0] = 0;
-    switch (SPEC[i].unit) {
-    case U_TIME:
+    switch (s->unit) {
+    case G8_U_TIME:
         if (v < 1.0f) {
             uint_text((uint32_t)(v * 1000.0f + 0.5f), b);
             text_cat(b, "ms");
@@ -265,12 +298,34 @@ static void value_text(int i, char *b)
             text_cat(b, "s");
         }
         break;
-    case U_PCT:
+    case G8_U_PCT:
         uint_text((uint32_t)(v * 100.0f + 0.5f), b);
         text_cat(b, "%");
         break;
     default:
         fixed_text(v, 2, b);
+    }
+}
+
+static void note_text(int32_t m, char *b)
+{
+    b[0] = 0;
+    text_cat(b, g8_note_names[((m % 12) + 12) % 12]);
+    while (*b)
+        b++;
+    int_text(m / 12 - 1, b);
+}
+
+static void obj_name(int o, char *b)
+{
+    const g8_field_type *t = ftype(o);
+    b[0] = 0;
+    if (IS_SOUND(o)) {
+        text_cat(b, g8_sound_types[set.patch.sound[SOUND_OF(o)].type]->name);
+        text_cat(b, " ");
+        uint_cat(b, (uint32_t)SOUND_OF(o) + 1u);
+    } else if (t) {
+        text_cat(b, t->name);
     }
 }
 
@@ -282,16 +337,287 @@ static void load_text(uint32_t tenths, char *b)
     text_cat(b, t);
 }
 
+/* ----------------------------------------------------------- the knobs --- */
+/* what each of K1..K4 turns on the knob page shown, for the selected object */
+enum { K_NONE, K_X, K_Y, K_SIZE, K_REACH, K_HANDLE, K_PARAM, K_ROOT, K_SCALE, K_PLO, K_PHI, K_TEMPO, K_SEED };
+
+typedef struct {
+    uint8_t what;
+    uint8_t idx;
+} knob;
+
+static knob knob_of(int k)
+{
+    knob n = {K_NONE, 0};
+    int o = set.sel;
+    const g8_field_type *t = ftype(o);
+    switch (set.mode) {
+    case M_PLACE:
+        if (!obj_exists(o))
+            break;
+        n.what = k == 0 ? K_X : k == 1 ? K_Y : k == 2 ? K_SIZE : IS_SOUND(o) ? K_REACH : K_HANDLE;
+        if (n.what == K_HANDLE && (!t || !t->nhandles))
+            n.what = K_NONE;
+        break;
+    case M_EDIT:
+    case M_GEN:
+    case M_TRANS:
+    case M_ENV:
+        if (!obj_exists(o))
+            break;
+        if (IS_SOUND(o)) {
+            const g8_sound_type *st = g8_sound_types[set.patch.sound[SOUND_OF(o)].type];
+            int i = k + (set.mode == M_ENV ? 4 : 0);
+            if (i < st->nparams)
+                n.what = K_PARAM, n.idx = (uint8_t)i;
+        } else if (t && k < t->nhandles) {
+            n.what = K_HANDLE, n.idx = (uint8_t)k;
+        }
+        break;
+    case M_MAP:
+        n.what = k == 0 ? K_ROOT : k == 1 ? K_SCALE : k == 2 ? K_PLO : K_PHI;
+        break;
+    case M_GLO:
+        n.what = k == 0 ? K_TEMPO : k == 1 ? K_SEED : K_NONE;
+        break;
+    }
+    return n;
+}
+
+/* the map whose y axis sets pitch: the topmost */
+static g8_field *pitch_map(int *axis)
+{
+    int i, a;
+    for (i = G8_PAGE_FIELDS - 1; i >= 0; i--) {
+        g8_field *f = &set.patch.field[i];
+        if (f->type < 0 || g8_field_types[f->type]->role != G8_ROLE_MAP)
+            continue;
+        for (a = 0; a < 2; a++)
+            if (f->axis_to[a] == G8_TO_PITCH) {
+                *axis = a;
+                return f;
+            }
+    }
+    return 0;
+}
+
+static void knob_label(knob n, char *b)
+{
+    static const char *const L[] = {"", "X", "Y", "SIZE", "REACH", "", "", "KEY", "SCALE", "LOW", "HIGH", "TEMPO",
+                                    "SEED"};
+    b[0] = 0;
+    if (n.what == K_HANDLE)
+        text_cat(b, ftype(set.sel)->handle[n.idx].label);
+    else if (n.what == K_PARAM)
+        text_cat(b, g8_sound_types[set.patch.sound[SOUND_OF(set.sel)].type]->params[n.idx].label);
+    else
+        text_cat(b, L[n.what]);
+}
+
+static float *obj_xy(int o, int y)
+{
+    if (IS_SOUND(o))
+        return y ? &set.patch.sound[SOUND_OF(o)].y : &set.patch.sound[SOUND_OF(o)].x;
+    return y ? &set.patch.field[o].y : &set.patch.field[o].x;
+}
+
+/* the value as text, and where it sits in its range (0..1) for the bar */
+static float knob_value(knob n, char *b)
+{
+    int o = set.sel, ax;
+    g8_field *pm;
+    b[0] = 0;
+    switch (n.what) {
+    case K_X:
+    case K_Y: {
+        float v = *obj_xy(o, n.what == K_Y), half = (n.what == K_Y ? G8_PAGE_H : G8_PAGE_W) * 0.5f;
+        int_text((int32_t)(v < 0.0f ? v - 0.5f : v + 0.5f), b);
+        return (v + half) / (2.0f * half);
+    }
+    case K_SIZE:
+        if (IS_SOUND(o)) {
+            float s = set.patch.sound[SOUND_OF(o)].size;
+            uint_text((uint32_t)(s + 0.5f), b);
+            return (s - 12.0f) / 84.0f;
+        } else {
+            float s = set.patch.field[o].w;
+            uint_text((uint32_t)(s + 0.5f), b);
+            return (s - 40.0f) / 760.0f;
+        }
+    case K_REACH: {
+        float r = set.patch.sound[SOUND_OF(o)].reach;
+        b[0] = 'x';
+        fixed_text(r, 1, b + 1);
+        return r / 24.0f;
+    }
+    case K_HANDLE: {
+        const g8_field_type *t = ftype(o);
+        const float *h = set.patch.field[o].hnd;
+        if (t->handle[n.idx].text)
+            t->handle[n.idx].text(h, b);
+        else {
+            uint_text((uint32_t)(h[n.idx] * 100.0f + 0.5f), b);
+            text_cat(b, "%");
+        }
+        return h[n.idx];
+    }
+    case K_PARAM: {
+        const g8_sound *s = &set.patch.sound[SOUND_OF(o)];
+        param_text(&g8_sound_types[s->type]->params[n.idx], s->u[n.idx], b);
+        return s->u[n.idx];
+    }
+    case K_ROOT:
+        text_cat(b, g8_note_names[set.patch.root]);
+        return (float)set.patch.root / 11.0f;
+    case K_SCALE:
+        text_cat(b, g8_scales[set.patch.scale].name);
+        return (float)set.patch.scale / (float)(g8_nscales - 1);
+    case K_PLO:
+    case K_PHI:
+        if (!(pm = pitch_map(&ax)))
+            return 0.0f;
+        {
+            float v = n.what == K_PLO ? pm->axis_min[ax] : pm->axis_max[ax];
+            note_text((int32_t)(v + 0.5f), b);
+            return (v - G8_MIDI_MIN) / (G8_MIDI_MAX - G8_MIDI_MIN);
+        }
+    case K_TEMPO:
+        uint_text((uint32_t)(set.patch.tempo + 0.5f), b);
+        return (set.patch.tempo - 20.0f) / 280.0f;
+    case K_SEED:
+        uint_text(set.patch.seed, b);
+        return (float)(set.patch.seed % 100u) / 99.0f;
+    }
+    return 0.0f;
+}
+
+static void knob_turn(knob n, int32_t d)
+{
+    int o = set.sel, ax;
+    float fd = (float)d;
+    g8_field *pm;
+    switch (n.what) {
+    case K_X:
+    case K_Y: {
+        float *v = obj_xy(o, n.what == K_Y), half = (n.what == K_Y ? G8_PAGE_H : G8_PAGE_W) * 0.5f;
+        *v = g8_clampf(*v + 8.0f * fd, -half, half);
+        break;
+    }
+    case K_SIZE:
+        if (IS_SOUND(o))
+            set.patch.sound[SOUND_OF(o)].size = g8_clampf(set.patch.sound[SOUND_OF(o)].size + 2.0f * fd, 12.0f, 96.0f);
+        else {
+            g8_field *f = &set.patch.field[o];
+            float k = f->w + 8.0f * fd;
+            k = g8_clampf(k, 40.0f, 800.0f);
+            if (ftype(o)->shape == G8_SHAPE_RECT)
+                f->h = g8_clampf(f->h * k / f->w, 24.0f, 480.0f);
+            else
+                f->h = k;
+            f->w = k;
+        }
+        break;
+    case K_REACH:
+        set.patch.sound[SOUND_OF(o)].reach = g8_clampf(set.patch.sound[SOUND_OF(o)].reach + 0.25f * fd, 0.0f, 24.0f);
+        break;
+    case K_HANDLE:
+        set.patch.field[o].hnd[n.idx] = g8_clampf(set.patch.field[o].hnd[n.idx] + 0.02f * fd, 0.0f, 1.0f);
+        break;
+    case K_PARAM:
+        set.patch.sound[SOUND_OF(o)].u[n.idx] = g8_clampf(set.patch.sound[SOUND_OF(o)].u[n.idx] + 0.01f * fd, 0.0f,
+                                                          1.0f);
+        break;
+    case K_ROOT:
+        set.patch.root = (uint8_t)(((int32_t)set.patch.root + d % 12 + 12) % 12);
+        break;
+    case K_SCALE: {
+        int32_t s = (int32_t)set.patch.scale + d;
+        set.patch.scale = (uint8_t)(s < 0 ? 0 : s >= g8_nscales ? g8_nscales - 1 : s);
+        break;
+    }
+    case K_PLO:
+    case K_PHI:
+        if ((pm = pitch_map(&ax))) {
+            float *v = n.what == K_PLO ? &pm->axis_min[ax] : &pm->axis_max[ax];
+            *v = g8_clampf((float)(int32_t)(*v + 0.5f) + fd, G8_MIDI_MIN, G8_MIDI_MAX);
+        }
+        break;
+    case K_TEMPO:
+        set.patch.tempo = g8_clampf((float)(int32_t)(set.patch.tempo + 0.5f) + fd, 20.0f, 300.0f);
+        break;
+    case K_SEED:
+        set.patch.seed = (uint32_t)((int32_t)set.patch.seed + d);
+        break;
+    }
+}
+
+/* ------------------------------------------------------------- settings --- */
+static void settings_defaults(void)
+{
+    set.magic = SET_MAGIC;
+    set.octave = 0;
+    set.mode = M_PLACE;
+    set.sel = G8_PAGE_FIELDS;            /* the first sound */
+    set.key_sound = 0;
+    set.running = 1;
+    g8_patch_default(&set.patch);
+}
+
+static int settings_ok(void)
+{
+    int i, j;
+    if (set.magic != SET_MAGIC || set.octave < -2 || set.octave > 2 || set.mode >= NMODES || set.sel >= NOBJ ||
+        set.key_sound >= G8_PAGE_SOUNDS || set.patch.root > 11 || set.patch.scale >= (uint8_t)g8_nscales ||
+        !(set.patch.tempo >= 20.0f && set.patch.tempo <= 300.0f))
+        return 0;
+    for (i = 0; i < G8_PAGE_FIELDS; i++) {
+        const g8_field *f = &set.patch.field[i];
+        if (f->type < 0)
+            continue;
+        if (f->type >= g8_nfield_types || !(f->w > 0.0f && f->w <= 800.0f && f->h > 0.0f && f->h <= 800.0f))
+            return 0;
+        for (j = 0; j < G8_MAX_HANDLES; j++)
+            if (!(f->hnd[j] >= 0.0f && f->hnd[j] <= 1.0f))
+                return 0;
+    }
+    for (i = 0; i < G8_PAGE_SOUNDS; i++) {
+        const g8_sound *s = &set.patch.sound[i];
+        if (s->type < 0)
+            continue;
+        if (s->type >= g8_nsound_types || !(s->size >= 12.0f && s->size <= 96.0f) ||
+            !(s->reach >= 0.0f && s->reach <= 24.0f))
+            return 0;
+        for (j = 0; j < G8_MAX_PARAMS; j++)
+            if (!(s->u[j] >= 0.0f && s->u[j] <= 1.0f))
+                return 0;
+    }
+    return 1;
+}
+
+static void settings_load(void)
+{
+    if (plat_store_load(OBJ_SETTINGS, &set, sizeof set) != (int)sizeof set || !settings_ok())
+        settings_defaults();
+}
+
+void app_init(void)
+{
+    g8_math_init();
+    settings_load();
+    g8_page_init(&page, &set.patch, APP_SR, G8_VOICES);
+    page.running = set.running;
+    keys_to = set.key_sound;
+}
+
 /* -------------------------------------------------------------------- UI --- */
-#define MAX_RINGS 4
 static struct {
     char msg[2][24];
+    uint16_t msg_colour;
     uint32_t msg_until;
     uint32_t keys, btn;
-    uint32_t notes_seen;
-    float pulse;                         /* the sound's swell after a note, 1 falling to 0 */
-    int16_t ring[MAX_RINGS];             /* a ring's radius as it spreads from the sound; 0 = none */
-    uint32_t peak_shown, peak_until;     /* the peak held a second on the screen */
+    uint32_t seen[G8_PAGE_SOUNDS];
+    float swell[G8_PAGE_SOUNDS];         /* each sound's swell after a note, 1 falling to 0 */
+    uint32_t peak_shown, peak_until;     /* the peak, held a second on the screen */
     uint8_t redraw_head, redraw_page, redraw_cards;
 } ui;
 
@@ -318,11 +644,47 @@ void app_say(const char *a, const char *b)
     }
 }
 
-static void say_param(int i)
+static void say_obj(void)
 {
-    char v[16];
-    value_text(i, v);
-    app_say(SPEC[i].label, v);
+    char t[16];
+    obj_name(set.sel, t);
+    ui.msg_colour = obj_colour(set.sel);
+    app_say(t, MODE[set.mode].name);
+}
+
+static void select_obj(int o)
+{
+    if (o < 0 || o == set.sel)
+        return;
+    set.sel = (uint8_t)o;
+    if (IS_SOUND(o)) {
+        set.key_sound = (uint8_t)SOUND_OF(o);
+        keys_to = set.key_sound;
+    }
+    ui.redraw_cards = ui.redraw_page = 1;
+}
+
+static void mode_select(int m)
+{
+    set.mode = (uint8_t)m;
+    if (!obj_in_mode(set.sel, m)) {      /* a layer's button picks one of that layer's objects */
+        int o = obj_next(set.sel, 1, m);
+        if (o >= 0)
+            select_obj(o);
+    }
+    ui.redraw_cards = ui.redraw_page = 1;
+    if (m == M_LFO) {
+        ui.msg_colour = C_INK_DIM;
+        app_say("MOTION", "NOT YET");
+    } else if (m == M_FX && !obj_in_mode(set.sel, m)) {
+        ui.msg_colour = C_FX;
+        app_say("FX", "NONE ON PAGE");
+    } else if (m == M_GLO || m == M_MAP) {
+        ui.msg_colour = m == M_MAP ? C_MAP : C_INK;
+        app_say(MODE[m].name, "");
+    } else {
+        say_obj();
+    }
 }
 
 static void octave_step(int32_t d)
@@ -332,19 +694,11 @@ static void octave_step(int32_t d)
     if (o < -2 || o > 2)
         return;
     set.octave = (int8_t)o;
-    set_dirty = 1;
     t[0] = o < 0 ? '-' : '+';
     t[1] = (char)('0' + (o < 0 ? -o : o));
     t[2] = 0;
+    ui.msg_colour = C_INK;
     app_say("OCTAVE", t);
-}
-
-static void page_select(uint32_t p)
-{
-    set.page = (uint8_t)p;
-    set_dirty = 1;
-    ui.redraw_cards = 1;
-    app_say("PAGE", PAGES[p].name);
 }
 
 static const char *const BTN_NAME[NB] = {"FX", "SEL", "ENV", "LFO", "EDIT", "GLO", "HOME", "SAVE", "ARP", "SEQ",
@@ -352,7 +706,8 @@ static const char *const BTN_NAME[NB] = {"FX", "SEL", "ENV", "LFO", "EDIT", "GLO
 
 static void input(void)
 {
-    uint32_t keys, btn = plat_buttons(), k, p;
+    uint32_t keys, btn = plat_buttons(), k, m;
+    int32_t e;
     touch_poll();
     keys = touch_keys();
     for (k = 0; k < NKEYS; k++) {            /* key 0 is F3 (MIDI 53) */
@@ -360,10 +715,10 @@ static void input(void)
         int32_t note = 53 + (int32_t)k + 12 * set.octave;
         if ((keys & bit) && !(ui.keys & bit)) {
             uint32_t v = touch_vel(k);
-            ev_push(note, v ? v : 1u, 1);
+            ev_push(note, v ? v : 1u, 1, set.key_sound);
             plat_midi_send(0x09u | 0x90u << 8 | (uint32_t)note << 16 | v << 24, TO_USB);
         } else if (!(keys & bit) && (ui.keys & bit)) {
-            ev_push(note, 0, 0);
+            ev_push(note, 0, 0, set.key_sound);
             plat_midi_send(0x08u | 0x80u << 8 | (uint32_t)note << 16, TO_USB);
         }
     }
@@ -371,16 +726,21 @@ static void input(void)
         uint32_t bit = 1u << k;
         if (!(btn & bit) || (ui.btn & bit))
             continue;
-        for (p = 0; p < NPAGES; p++)
-            if (PAGES[p].button == k)
+        for (m = 0; m < NMODES; m++)
+            if (MODE[m].button == k)
                 break;
-        if (p < NPAGES)
-            page_select(p);
+        if (m < NMODES)
+            mode_select((int)m);
         else if (k == B_OCTDN)
             octave_step(-1);
         else if (k == B_OCTUP)
             octave_step(1);
-        else if (k == B_SAVE) {
+        else if (k == B_PLAY) {
+            set.running = !set.running;
+            ui.msg_colour = C_INK;
+            app_say(set.running ? "PLAY" : "STOP", "");
+        } else if (k == B_SAVE) {
+            ui.msg_colour = C_INK;
             if (plat_store_save(OBJ_SETTINGS, &set, sizeof set) == 0) {
                 set_dirty = 0;
                 app_say("SAVED", "");
@@ -388,29 +748,60 @@ static void input(void)
                 app_say("SAVE", "FAILED");
             }
         } else {
+            ui.msg_colour = C_INK_DIM;
             app_say(BTN_NAME[k], "EMPTY");
         }
     }
-    for (k = 0; k < 4u; k++) {               /* K1..K4: the shown page's four parameters */
-        int32_t e = plat_enc((int)(EN_K1 + k));
-        int i = PAGES[set.page].param[k];
-        if (!e)
+    if ((e = plat_enc(EN_SELECT)) != 0) {    /* SELECT: the next object in this layer */
+        int o = set.sel;
+        int32_t i, steps = e < 0 ? -e : e;
+        for (i = 0; i < steps; i++) {
+            int nx = obj_next(o, e < 0 ? -1 : 1, set.mode == M_GLO || set.mode == M_LFO ? M_PLACE : set.mode);
+            if (nx >= 0)
+                o = nx;
+        }
+        select_obj(o);
+        say_obj();
+    }
+    plat_enc(EN_ALGO);
+    plat_enc(EN_PRESET);
+    for (k = 0; k < 4u; k++) {               /* K1..K4: the four values of the knob page shown */
+        knob n;
+        char l[16], v[16];
+        if (!(e = plat_enc((int)(EN_K1 + k))))
             continue;
-        set.u[i] = g8_clampf(set.u[i] + 0.01f * (float)e, 0.0f, 1.0f);
-        prm.v[i] = param_value(i, set.u[i]);
+        n = knob_of((int)k);
+        if (n.what == K_NONE)
+            continue;
+        knob_turn(n, e);
         set_dirty = 1;
-        ui.redraw_cards = 1;
-        say_param(i);
+        ui.redraw_cards = ui.redraw_page = 1;
+        knob_label(n, l);
+        knob_value(n, v);
+        ui.msg_colour = set.mode == M_MAP ? C_MAP : set.mode == M_GLO ? C_INK : obj_colour(set.sel);
+        app_say(l, v);
     }
     ui.keys = keys;
     ui.btn = btn;
     plat_glow(1);
-    plat_leds(btn | 1u << PAGES[set.page].button | (set_dirty ? 1u << B_SAVE : 0u), keys);
+    plat_leds(btn | 1u << MODE[set.mode].button | (set_dirty ? 1u << B_SAVE : 0u) |
+                  (set.running ? 1u << B_PLAY : 0u),
+              keys);
 }
 
 void app_input_only(void) { input(); }
 
 /* ------------------------------------------------------------- drawing --- */
+#define HEAD_H 24
+#define PAGE_Y 26
+#define PAGE_H 144
+#define CARDS_Y 172
+#define CARDS_H 68
+#define SCALE 0.3f                       /* screen pixels a world unit: 800 x 480 fills 240 x 144 */
+
+static int32_t sx(float x) { return 120 + (int32_t)(x * SCALE + (x < 0.0f ? -0.5f : 0.5f)); }
+static int32_t sy(float y) { return PAGE_H / 2 - (int32_t)(y * SCALE + (y < 0.0f ? -0.5f : 0.5f)); }
+
 static int32_t isqrt(int32_t v)
 {
     int32_t r = 0;
@@ -431,6 +822,10 @@ static void disc(int32_t cx, int32_t cy, int32_t r, uint16_t c)
 static void ring(int32_t cx, int32_t cy, int32_t r, uint16_t c)
 {
     int32_t x = r, y = 0, err = 1 - r;
+    if (r <= 0) {
+        cv_pset(cx, cy, c);
+        return;
+    }
     while (x >= y) {
         cv_pset(cx + x, cy + y, c);
         cv_pset(cx + y, cy + x, c);
@@ -450,82 +845,179 @@ static void ring(int32_t cx, int32_t cy, int32_t r, uint16_t c)
     }
 }
 
-static uint16_t mix(uint16_t a, uint16_t b, uint32_t t256)   /* a to b, t in 0..256 */
+static void frame(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t c)
 {
-    uint32_t ra = a >> 11, ga = (a >> 5) & 63u, ba = a & 31u, rb = b >> 11, gb = (b >> 5) & 63u, bb = b & 31u;
-    return (uint16_t)(((ra + ((rb - ra) * t256 >> 8)) & 31u) << 11 | ((ga + ((gb - ga) * t256 >> 8)) & 63u) << 5 |
-                      ((ba + ((bb - ba) * t256 >> 8)) & 31u));
+    cv_rect(x, y, w, 1, c);
+    cv_rect(x, y + h - 1, w, 1, c);
+    cv_rect(x, y, 1, h, c);
+    cv_rect(x + w - 1, y, 1, h, c);
 }
 
-#define HEAD_H 24
-#define PAGE_Y 26
-#define PAGE_H 144
-#define CARDS_Y 172
-#define CARDS_H 68
+static uint16_t mix(uint16_t a, uint16_t b, uint32_t t256)   /* a to b, t in 0..256 */
+{
+    int32_t ra = a >> 11, ga = (a >> 5) & 63, ba = a & 31, rb = b >> 11, gb = (b >> 5) & 63, bb = b & 31;
+    int32_t t = (int32_t)(t256 > 256u ? 256u : t256);
+    return (uint16_t)(((ra + ((rb - ra) * t >> 8)) & 31) << 11 | ((ga + ((gb - ga) * t >> 8)) & 63) << 5 |
+                      ((ba + ((bb - ba) * t >> 8)) & 31));
+}
 
 static void draw_head(void)
 {
-    char t[16], u[16];
+    char t[24], u[16];
     uint32_t now = plat_ms();
     int32_t x;
     cv_begin(240, HEAD_H, C_BG);
     if (now < ui.msg_until) {
-        x = cv_text(6, 4, &FONT_B, ui.msg[0], C_INK);
-        cv_text(x + 8, 4, &FONT_B, ui.msg[1], C_GEN);
+        x = cv_text(6, 4, &FONT_B, ui.msg[0], ui.msg_colour);
+        cv_text(x + 8, 4, &FONT_B, ui.msg[1], C_INK);
     } else {
-        x = cv_text(6, 4, &FONT_B, APP_NAME, C_INK);
-        cv_text(x + 8, 7, &FONT_XS, PAGES[set.page].name, C_INK_DIM);
+        if (set.mode == M_GLO || set.mode == M_LFO)
+            x = cv_text(6, 4, &FONT_B, APP_NAME, C_INK);
+        else {
+            obj_name(set.sel, t);
+            x = cv_text(6, 4, &FONT_B, t, obj_colour(set.sel));
+        }
+        cv_text(x + 8, 7, &FONT_XS, MODE[set.mode].name, C_INK_DIM);
         load_text(load_avg_q8 >> 8, t);
         load_text(ui.peak_shown, u);
         text_cat(t, " / ");
         text_cat(t, u);
         text_cat(t, "%");
-        cv_text(234 - text_w(&FONT_XS, t), 7, &FONT_XS, t, ui.peak_shown > 900u ? C_GEN : C_INK_DIM);
+        cv_text(234 - text_w(&FONT_XS, t), 7, &FONT_XS, t, ui.peak_shown > 900u ? C_WARN : C_INK_DIM);
     }
+    cv_rect(0, HEAD_H - 2, 240, 2, set.mode == M_MAP ? C_MAP : set.mode == M_GLO || set.mode == M_LFO ? C_FAINT
+                                                                                                     : obj_colour(set.sel));
     cv_blit(0, 0);
+}
+
+/* the pulse as Gener8 draws it: its steps round the rim, the hits lit, turning a step each sixteenth */
+static void draw_pulse(const g8_field *f, int32_t cx, int32_t cy, int32_t r, uint16_t c, uint32_t step)
+{
+    int n = g8_pulse_length(f->hnd), k = g8_pulse_hits(f->hnd), j;
+    for (j = 0; j < n; j++) {
+        float a = (float)j / (float)n;
+        int32_t px = cx + (int32_t)(g8_sin_turns(a) * (float)(r - 4));
+        int32_t py = cy - (int32_t)(g8_sin_turns(a + 0.25f) * (float)(r - 4));
+        int idx = ((j - (int)(step % (uint32_t)n)) % n + n) % n;
+        if (g8_pulse_is_hit(idx, k, n))
+            disc(px, py, idx == 0 ? 2 : 1, c);
+        else
+            cv_pset(px, py, mix(C_BG, c, 90u));
+    }
 }
 
 static void draw_page(void)
 {
-    int32_t gx, gy, cx = 120, cy = PAGE_H / 2, i;
+    uint32_t sample = page.sample, step = page.tick / (G8_PPQ / 4u);
+    int32_t i, gx, gy;
     char t[16];
+    int ax;
+    g8_field *pm = pitch_map(&ax);
     cv_begin(240, PAGE_H, C_BG);
     for (gy = 12; gy < PAGE_H; gy += 24)     /* the page's grid, faint */
         for (gx = 12; gx < 240; gx += 24)
             cv_pset(gx, gy, C_FAINT);
-    cv_rect(4, 0, 232, 1, C_FAINT);          /* the page's bounds */
-    cv_rect(4, PAGE_H - 1, 232, 1, C_FAINT);
-    cv_rect(4, 0, 1, PAGE_H, C_FAINT);
-    cv_rect(235, 0, 1, PAGE_H, C_FAINT);
-    for (i = 0; i < MAX_RINGS; i++)          /* rings spreading from the sound, fading as they go */
-        if (ui.ring[i])
-            ring(cx, cy, ui.ring[i], mix(C_SOUND, C_BG, (uint32_t)ui.ring[i] * 256u / 90u));
-    disc(cx, cy, 9 + (int32_t)(ui.pulse * 7.0f), mix(C_BG, C_SOUND, 150u + (uint32_t)(ui.pulse * 106.0f)));
+    if (pm && ax == 1) {                     /* every C along the map's pitch axis */
+        float lo = pm->axis_min[1], hi = pm->axis_max[1];
+        int32_t m;
+        for (m = 24; m <= 96 && hi != lo; m += 12) {
+            float y = pm->y + ((float)m - (lo + hi) * 0.5f) * pm->h / (hi - lo);
+            if (y < pm->y - pm->h * 0.5f || y > pm->y + pm->h * 0.5f)
+                continue;
+            cv_rect(sx(pm->x - pm->w * 0.5f) + 1, sy(y), (int32_t)(pm->w * SCALE) - 2, 1, mix(C_BG, C_MAP, 40u));
+            if (sy(y) < 14 || sy(y) > PAGE_H - 18)
+                continue;   /* no room for the name by the edge */
+            note_text(m, t);
+            cv_text(sx(pm->x - pm->w * 0.5f) + 3, sy(y) - 13, &FONT_XS, t, mix(C_BG, C_MAP, 110u));
+        }
+    }
+    for (i = 0; i < G8_PAGE_FIELDS; i++) {   /* fields, lowest layer first */
+        const g8_field *f = &set.patch.field[i];
+        const g8_field_type *ft;
+        uint16_t c;
+        int sel = set.sel == i && set.mode != M_GLO && set.mode != M_LFO;
+        if (f->type < 0)
+            continue;
+        ft = g8_field_types[f->type];
+        c = ROLE_COLOUR[ft->role];
+        if (ft->shape == G8_SHAPE_RECT) {
+            int32_t w = (int32_t)(f->w * SCALE), h = (int32_t)(f->h * SCALE);
+            frame(sx(f->x) - w / 2, sy(f->y) - h / 2, w, h, sel || set.mode == M_MAP ? c : mix(C_BG, c, 70u));
+        } else {
+            int32_t r = (int32_t)(f->w * 0.5f * SCALE);
+            disc(sx(f->x), sy(f->y), r, mix(C_BG, c, sel ? 40u : 22u));
+            ring(sx(f->x), sy(f->y), r, sel ? c : mix(C_BG, c, 140u));
+            if (sel)
+                ring(sx(f->x), sy(f->y), r - 1, c);
+            if (ft->schedule == g8_field_pulse.schedule)
+                draw_pulse(f, sx(f->x), sy(f->y), r, c, step);
+            else
+                cv_text(sx(f->x) - 3, sy(f->y) - 5, &FONT_XS, ft->role == G8_ROLE_TRANSFORMER ? "%" : "",
+                        mix(C_BG, c, 200u));
+        }
+    }
+    for (i = 0; i < G8_RIPPLES; i++) {       /* ripples, fading as they spread */
+        const g8_ripple *r = &page.rip[i];
+        float rad;
+        if (!r->live || r->emitter < 0)
+            continue;
+        rad = g8_page_ripple_radius(&page, sample - r->born);
+        if (rad > r->max_r || rad < 0.0f)
+            continue;
+        ring(sx(r->x), sy(r->y), (int32_t)(rad * SCALE),
+             mix(C_BG, SOUND_COLOUR[r->emitter], (uint32_t)((1.0f - rad / r->max_r) * (0.35f + 0.65f * r->vel) * 230.0f)));
+    }
+    for (i = 0; i < G8_PAGE_SOUNDS; i++) {   /* sounds, swelling as they play */
+        const g8_sound *s = &set.patch.sound[i];
+        int32_t r;
+        uint16_t c = SOUND_COLOUR[i];
+        if (s->type < 0)
+            continue;
+        r = (int32_t)(s->size * 0.5f * SCALE + 0.5f) + (int32_t)(ui.swell[i] * 4.0f);
+        disc(sx(s->x), sy(s->y), r, mix(C_BG, c, 150u + (uint32_t)(ui.swell[i] * 106.0f)));
+        if (set.sel == G8_PAGE_FIELDS + i && set.mode != M_GLO && set.mode != M_LFO && set.mode != M_MAP)
+            ring(sx(s->x), sy(s->y), r + 3, C_INK);
+        else if (set.key_sound == i)
+            ring(sx(s->x), sy(s->y), r + 2, mix(C_BG, c, 90u));
+    }
     uint_text((uint32_t)voices_now, t);
-    text_cat(t, "/8");
-    cv_text(10, PAGE_H - 16, &FONT_XS, "FM", C_SOUND);
-    cv_text(30, PAGE_H - 16, &FONT_XS, t, C_INK_DIM);
+    text_cat(t, "/");
+    uint_cat(t, G8_VOICES);
+    cv_text(8, PAGE_H - 13, &FONT_XS, t, C_INK_DIM);
+    t[0] = 0;
+    text_cat(t, set.running ? "" : "STOP ");
+    uint_cat(t, (uint32_t)(set.patch.tempo + 0.5f));
+    text_cat(t, " ");
+    text_cat(t, g8_note_names[set.patch.root]);
+    text_cat(t, " ");
+    text_cat(t, g8_scales[set.patch.scale].name);
+    cv_text(232 - text_w(&FONT_XS, t), PAGE_H - 13, &FONT_XS, t, set.running ? C_INK_DIM : C_WARN);
     cv_blit(0, PAGE_Y);
 }
 
 static void draw_cards(void)
 {
     int32_t k;
-    char v[16];
+    char l[16], v[16];
+    uint16_t c = set.mode == M_MAP ? C_MAP : set.mode == M_GLO ? C_INK : obj_colour(set.sel);
     cv_begin(240, CARDS_H, C_BG);
     for (k = 0; k < 4; k++) {
-        int i = PAGES[set.page].param[k];
+        knob n = knob_of(k);
         int32_t x = 4 + k * 59, w = 55;
-        cv_rect(x, 0, w, 1, C_FAINT);
-        cv_text(x + 2, 6, &FONT_XS, SPEC[i].label, C_INK_DIM);
-        value_text(i, v);
-        cv_text(x + 2, 24, &FONT_S, v, C_SOUND);
-        cv_rect(x + 2, 46, w - 4, 3, C_FAINT);
-        cv_rect(x + 2, 46, (int32_t)(set.u[i] * (float)(w - 4) + 0.5f), 3, C_SOUND);
+        float u;
+        cv_rect(x, 0, w, 1, n.what == K_NONE ? C_FAINT : mix(C_BG, c, 120u));
         v[0] = 'K';
         v[1] = (char)('1' + k);
         v[2] = 0;
         cv_text(x + 2, 52, &FONT_XS, v, C_INK_DIM);
+        if (n.what == K_NONE)
+            continue;
+        knob_label(n, l);
+        u = g8_clampf(knob_value(n, v), 0.0f, 1.0f);
+        cv_text(x + 2, 6, &FONT_XS, l, C_INK_DIM);
+        cv_text(x + 2, 24, text_w(&FONT_S, v) > w - 4 ? &FONT_XS : &FONT_S, v, c);
+        cv_rect(x + 2, 46, w - 4, 3, C_FAINT);
+        cv_rect(x + 2, 46, (int32_t)(u * (float)(w - 4) + 0.5f), 3, c);
     }
     cv_blit(0, CARDS_Y);
 }
@@ -534,13 +1026,14 @@ void app_ui_init(void)
 {
     touch_on(1);
     lcd_fill(0, 0, 240, 240, C_BG);
+    ui.msg_colour = C_INK;
     ui.redraw_head = ui.redraw_page = ui.redraw_cards = 1;
 }
 
 void app_frame(void)
 {
-    uint32_t now = plat_ms(), n = notes_played, pk = load_peak, i;
-    int animating = 0;
+    uint32_t now = plat_ms(), pk = load_peak, i;
+    int animating = set.running;
     input();
     ann_tick(now);
     load_peak = 0;
@@ -548,32 +1041,22 @@ void app_frame(void)
         ui.peak_shown = pk;
         ui.peak_until = now + 1000u;
     }
-    if (n != ui.notes_seen) {                /* a note: the sound swells and sends a ring out */
-        ui.notes_seen = n;
-        ui.pulse = 1.0f;
-        for (i = 0; i < MAX_RINGS && ui.ring[i]; i++)
-            ;
-        if (i < MAX_RINGS)
-            ui.ring[i] = 12;
-    }
-    if (ui.pulse > 0.0f) {
-        ui.pulse = ui.pulse > 0.06f ? ui.pulse * 0.88f : 0.0f;
-        animating = 1;
-    }
-    for (i = 0; i < MAX_RINGS; i++)
-        if (ui.ring[i]) {
-            ui.ring[i] = ui.ring[i] < 90 ? (int16_t)(ui.ring[i] + 3) : 0;
-            animating = 1;
+    for (i = 0; i < G8_PAGE_SOUNDS; i++) {
+        uint32_t n = page.notes[i];
+        if (n != ui.seen[i]) {               /* a note: its sound swells */
+            ui.seen[i] = n;
+            ui.swell[i] = 0.4f + 0.6f * page.last_vel[i];
         }
-    {
-        static int32_t voices_drawn = -1;
-        if (voices_now != voices_drawn) {
-            voices_drawn = voices_now;
+        if (ui.swell[i] > 0.0f) {
+            ui.swell[i] = ui.swell[i] > 0.05f ? ui.swell[i] * 0.85f : 0.0f;
             animating = 1;
         }
     }
+    for (i = 0; i < G8_RIPPLES && !animating; i++)
+        animating = page.rip[i].live;
     if (ui.msg_until && now >= ui.msg_until) {
         ui.msg_until = 0;
+        ui.msg_colour = C_INK;
         ui.redraw_head = 1;
     }
     {
@@ -598,25 +1081,50 @@ void app_frame(void)
 }
 
 #ifdef PLAT_HOST
-/* expect WHAT VALUE: note, voices, page, octave, dirty, notes, load_peak (tenths of %), uN (u of parameter N x1000) */
+/* expect WHAT VALUE: notes (all sounds), notesN (sound N), played (a bit for each sound that has played), voices, mode, sel, octave, dirty, running, ripples
+ * (travelling now), load_peak (tenths of %), x, y (selected object, world units), tempo, root, scale,
+ * hN (selected field's handle N x1000), uN (selected sound's parameter N x1000) */
 int app_expect(const char *what, int *got)
 {
-    if (!strcmp(what, "note"))
-        *got = last_note;
-    else if (!strcmp(what, "voices"))
+    int i;
+    if (!strcmp(what, "notes"))
+        *got = (int)notes_total;
+    else if (!strncmp(what, "notes", 5) && what[5] >= '0' && what[5] < '0' + G8_PAGE_SOUNDS && !what[6])
+        *got = (int)page.notes[what[5] - '0'];
+    else if (!strcmp(what, "played")) {
+        *got = 0;
+        for (i = 0; i < G8_PAGE_SOUNDS; i++)
+            *got |= (page.notes[i] != 0) << i;
+    } else if (!strcmp(what, "voices"))
         *got = voices_now;
-    else if (!strcmp(what, "page"))
-        *got = set.page;
+    else if (!strcmp(what, "mode"))
+        *got = set.mode;
+    else if (!strcmp(what, "sel"))
+        *got = set.sel;
     else if (!strcmp(what, "octave"))
         *got = set.octave;
     else if (!strcmp(what, "dirty"))
         *got = set_dirty;
-    else if (!strcmp(what, "notes"))
-        *got = (int)notes_played;
-    else if (!strcmp(what, "load_peak"))
+    else if (!strcmp(what, "running"))
+        *got = set.running;
+    else if (!strcmp(what, "ripples")) {
+        *got = 0;
+        for (i = 0; i < G8_RIPPLES; i++)
+            *got += page.rip[i].live;
+    } else if (!strcmp(what, "load_peak"))
         *got = (int)load_peak_all;
-    else if (what[0] == 'u' && what[1] >= '0' && what[1] < '0' + G8_FM_NPARAMS && !what[2])
-        *got = (int)(set.u[what[1] - '0'] * 1000.0f + 0.5f);
+    else if (!strcmp(what, "x") || !strcmp(what, "y"))
+        *got = (int)*obj_xy(set.sel, what[0] == 'y');
+    else if (!strcmp(what, "tempo"))
+        *got = (int)(set.patch.tempo + 0.5f);
+    else if (!strcmp(what, "root"))
+        *got = set.patch.root;
+    else if (!strcmp(what, "scale"))
+        *got = set.patch.scale;
+    else if (what[0] == 'h' && what[1] >= '0' && what[1] < '0' + G8_MAX_HANDLES && !what[2] && !IS_SOUND(set.sel))
+        *got = (int)(set.patch.field[set.sel].hnd[what[1] - '0'] * 1000.0f + 0.5f);
+    else if (what[0] == 'u' && what[1] >= '0' && what[1] < '0' + G8_MAX_PARAMS && !what[2] && IS_SOUND(set.sel))
+        *got = (int)(set.patch.sound[SOUND_OF(set.sel)].u[what[1] - '0'] * 1000.0f + 0.5f);
     else
         return 0;
     return 1;

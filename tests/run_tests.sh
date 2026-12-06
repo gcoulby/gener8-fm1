@@ -12,7 +12,7 @@ CC_HOST="${HOST_CC:-cc}"
 
 echo "== core (native)"
 "$CC_HOST" -std=c99 -O2 -ffp-contract=off -Wall -Wextra -Werror -D_DEFAULT_SOURCE -Icore \
-    -o "$OUT/core_test" tests/core_test.c core/*.c -lm
+    -o "$OUT/core_test" tests/core_test.c core/*.c core/fields/*.c core/sounds/*.c -lm
 if [ "${GOLDEN_UPDATE:-}" = 1 ]; then
     "$OUT/core_test" tests/golden.txt --update
 fi
