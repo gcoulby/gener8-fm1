@@ -48,7 +48,7 @@ int g8_ripple_reaches(g8_ripple *r, int i, float x, float y, uint32_t s0, uint32
     *d = g8_sqrt(dx * dx + dy * dy);
     if (*d > r_end)
         return 0;
-    r->hit |= (uint8_t)(1u << i);
+    r->hit |= (uint16_t)(1u << i);
     if (*d > r->max_r)
         return 0;
     *at = r->born + (uint32_t)(*d / sps);

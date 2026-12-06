@@ -13,6 +13,7 @@
 enum { P_PARTIALS, P_DARK, P_HOLLOW, P_SHIMMER, NP };
 enum { C_PARTIALS, C_DARK, C_HOLLOW, C_SHIMMER, C_KG, C_KP };
 enum { S_PH = 0, S_AMP = MAXP, S_PITCH = 2 * MAXP, S_GLOW, S_GLOWPK };
+typedef char state_fits[S_GLOWPK < G8_SUS_STATE ? 1 : -1];
 
 static const g8_param_spec PARAMS[NP] = {
     {"PARTIALS", 2.0f, 16.0f, 0.0f, 0.714286f, G8_U_INT},

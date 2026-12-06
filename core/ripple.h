@@ -2,8 +2,8 @@
  * Copyright (C) 2026 Graham Coulby */
 /* Ripples: rings that leave a point at a moment and spread at a fixed speed
  * until their reach, losing strength with distance. The same engine runs
- * twice: inside a page, from sound to sound, and on the master canvas, from
- * page to page. The caller owns the listeners and what a hit does. As
+ * twice: inside an instrument, from sound to sound, and on the master canvas,
+ * from instrument to instrument. The caller owns the listeners and what a hit does. As
  * Gener8's ripples (src/core/engine.ts, MIT, Copyright (c) 2026 Graham
  * Coulby). */
 #ifndef G8_RIPPLE_H
@@ -17,8 +17,8 @@ typedef struct {
     float max_r, vel, falloff;
     int8_t emitter;                /* the listener it came from, which it does not reach */
     uint8_t chain;
-    uint8_t hit;                   /* listeners it has reached, a bit each (at most 8) */
     uint8_t live;
+    uint16_t hit;                  /* listeners it has reached, a bit each (at most 16) */
 } g8_ripple;
 
 /* A free slot, else the oldest ripple's */

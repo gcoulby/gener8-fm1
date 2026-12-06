@@ -1,21 +1,26 @@
 # GENER8-FM1 in fm1-base's host simulator (tests/run_tests.sh runs it):
 #   app/build/host/gener8_host app/tests/basic.txt OUTDIR
-# Slots: fields 0..7, sounds 8..13. The first canvas: page 1 Choir, running (fields XY, SHIMMER, FILTER, CHORUS;
-# sounds ADDITIVE, PAD, PAD, DRONE); pages 2..4 Ambient, Loops, Bells, switched off.
+# On the master: fields 0..7, instruments 8..23. Inside an instrument: fields 0..5, sounds 6..9.
+# The first canvas is Choir: master fields SHIMMER, FILTER, CHORUS; instruments ADDITIVE, PAD, PAD, DRONE.
+# Knob pages: 0 PLACE, 1 EDIT, 2 ENV, 3 GEN, 4 TRANS, 5 MAP + KEY, 6 MOTION, 7 BREATHE, 8 FX, 9 TYPE.
 wait 600
 shot boot.png
+expect view 0
 expect mode 0
 expect sel 8
 expect running 1
 expect preset 0
 expect tempo 50
+expect fields 3
+expect sounds 4
+expect zoom 1
 # Choir plays itself without a note: sustained sounds that fade in and move
 wait 6000
 expect notes 0
 expect voices 0
 expect audible 1
 shot choir.png
-# LFO: the selected sound's motion. The additive orbits; K1 turns it to a drift and back
+# LFO: the selected instrument's motion on the master. The additive orbits; K1 turns it to a drift and back
 tap LFO
 wait 30
 expect mode 6
@@ -28,31 +33,67 @@ turn K1 -1
 wait 50
 expect mtype 1
 shot motion.png
-# LFO again: breathing
 tap LFO
 wait 30
 expect mode 7
-# REC: what a slot holds. SELECT steps every slot, the empty ones too: sound 5 is empty; K1 makes it FM, then SUB
+# FX: the master's effects, the shimmer first
+tap FX
+wait 30
+expect mode 8
+expect sel 0
+expect h1 450
+# HOME: SELECT steps the master's fields, then its instruments; K1 moves the additive
+tap HOME
+wait 30
+expect mode 0
+turn SELECT 3
+wait 30
+expect sel 8
+turn K1 2
+wait 50
+expect x -184
+# ALGORITHM zooms the master
+turn ALGO -1
+wait 50
+expect zoom 0
+shot zoom-all.png
+turn ALGO 2
+wait 50
+expect zoom 2
+shot zoom-close.png
+turn ALGO -1
+wait 50
+expect zoom 1
+# REC: what a slot holds. Instrument 5 is empty; K1 makes it an FM instrument, then a SUB
 tap REC
 wait 30
-expect mode 11
+expect mode 9
 turn SELECT 4
 wait 30
 expect sel 12
 expect type -1
-expect sounds 4
 turn K1 1
 wait 100
 expect type 0
+expect sounds 5
 turn K1 1
 wait 100
 expect type 1
-expect sounds 5
-shot type.png
+shot new-instrument.png
+# GLO goes inside it: its own canvas, a map and its SUB
+tap GLO
+wait 30
+expect view 1
+expect inst 4
+expect sel 6
+expect fields 1
+expect sounds 1
+shot inside.png
 # EDIT: a SUB has eight values before its envelope, two pages of four; EDIT again shows the second
 tap EDIT
 wait 30
 expect mode 1
+expect sel 6
 expect epage 0
 tap EDIT
 wait 30
@@ -67,28 +108,48 @@ expect mode 2
 turn K1 2
 wait 50
 expect u8 411
-shot sub-env.png
 # a key plays it, on a voice
 key 7 down 100
 wait 40
-expect notes4 1
+expect notes0 1
 expect voices 1
 key 7 up
 wait 1500
-# FX: the shimmer first, its amount on K2
-tap FX
+expect inotes5 1
+# its own fields: an empty field slot becomes a pulse (an instrument's effects are inserts; buses are the master's),
+# and the pulse plays the SUB
+tap REC
 wait 30
-expect mode 8
+turn SELECT -5
+wait 30
 expect sel 1
-expect h1 450
-shot fx.png
-# PRESET loads a preset into the page shown, its tempo and key with it
+turn K1 1
+wait 100
+expect type 0
+expect fields 2
+wait 4000
+expect inotes5 6
+shot inside-playing.png
+# ALGORITHM inside steps to the next instrument that has a sound, and back
+turn ALGO 1
+wait 50
+expect inst 0
+expect view 1
+turn ALGO -1
+wait 50
+expect inst 4
+# GLO again: back out, the instrument selected
+tap GLO
+wait 30
+expect view 0
+expect sel 12
+# PRESETS loads a whole canvas, its tempo and key with it
 turn PRESET 1
 wait 300
 expect preset 1
 expect tempo 64
-expect fields 8
-expect sounds 6
+expect fields 2
+expect sounds 5
 wait 6000
 expect audible 1
 shot ambient.png
@@ -108,39 +169,13 @@ turn PRESET 1
 wait 300
 expect preset 0
 expect tempo 50
-expect fields 4
+expect fields 3
 expect sounds 4
-# GLO: the master canvas. K4 turns the shown page's mode: page 1 RUN to LISTEN and back
-tap GLO
+# SEL on the master: the key, the tempo and the seed
+tap SEL
 wait 30
-expect mode 9
-turn K4 1
-wait 30
-expect pmode 2
-turn K4 -1
-wait 30
-expect pmode 1
-# SELECT picks page 2 (Ambient); K4 switches it on, and it plays with page 1
-turn SELECT 1
-wait 30
-expect page 1
-expect pmode 0
-turn K4 1
-wait 30
-expect pmode 1
-wait 4000
-shot master.png
-turn K4 -1
-wait 30
-expect pmode 0
-turn SELECT -1
-wait 30
-expect page 0
-# GLO again: the global values
-tap GLO
-wait 30
-expect mode 10
-turn K1 10
+expect mode 5
+turn K3 10
 wait 50
 expect tempo 60
 # saved, the canvas survives a restart
@@ -150,8 +185,8 @@ expect dirty 0
 reboot
 wait 600
 expect tempo 60
-expect mode 10
-expect page 0
+expect mode 5
+expect view 0
 expect preset 0
 expect sounds 4
 wait 3000

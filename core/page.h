@@ -1,11 +1,13 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 Graham Coulby */
-/* A page: one Gener8 zone. Fields and sounds placed on a bounded canvas, run
- * once a block in Gener8's order: motion, placement (maps), membership,
- * generators, ripple arrivals, transformers, the voices, then each sound
- * through its fx. Every note of an event sound sends a ripple out from it; a
- * ripple that reaches a sound no generator drives plays it (a sustained sound:
- * accents it).
+/* A page: one instrument's own canvas. Fields and sounds placed on a bounded
+ * canvas, run once a block in Gener8's order: motion, placement (maps),
+ * membership, generators, ripple arrivals, hits from the master, transformers,
+ * the voices, then each sound through its inserts. Every note of an event sound
+ * sends a ripple out from it; a ripple that reaches a sound no generator drives
+ * plays it (a sustained sound: accents it). What a page makes is its
+ * instrument's sound alone: the master canvas (master.h) places it, plays it
+ * from outside, and adds its own effects.
  *
  * The patch (g8_patch) is what is edited and saved: a writer may change
  * positions, sizes and values at any time, one float at a time. The rest of
@@ -25,10 +27,11 @@
 #include "ripple.h"
 #include "sound.h"
 
-#define G8_PAGE_FIELDS 8
-#define G8_PAGE_SOUNDS 6
-#define G8_RIPPLES 16
-#define G8_EVENTS 48
+#define G8_PAGE_FIELDS 6
+#define G8_PAGE_SOUNDS 4
+#define G8_RIPPLES 8
+#define G8_EVENTS 16
+#define G8_HITS 4
 #define G8_BLOCK_MAX 256u
 #define G8_VOICES 12
 
@@ -105,14 +108,17 @@ typedef struct {
     float sus_level, sus_prev;
 } g8_sound_rt;
 
-/* A kick: a ripple from another page reached this one */
+/* A hit: the master plays the whole instrument, every sound at its own note and `degree` scale steps above it */
 typedef struct {
-    uint32_t at;
+    uint32_t tick;                 /* when, in the next block */
+    float tfrac;
+    int32_t degree;
     float vel;
+    uint32_t dur;                  /* samples */
     uint8_t chain;
-} g8_kick;
-
-#define G8_KICKS 4
+    uint8_t ripple;                /* from a ripple: the sounds a generator drives do not answer it */
+    uint8_t rsv[2];
+} g8_hit;
 
 struct g8_work;
 
@@ -120,13 +126,11 @@ typedef struct g8_page {
     g8_patch *patch;
     float sr;
     struct g8_work *work;          /* the big buffers and the buses, shared by all pages */
-    g8_pool *pool;                 /* its own, or one shared by several pages */
+    g8_pool *pool;                 /* voices, shared by all pages */
     int8_t base;                   /* its sounds' owner numbers in the pool start here */
-    uint8_t listen;                /* its generators step on kicks, not on the clock */
-    uint32_t steps;                /* steps kicks have fired */
-    g8_kick kick[G8_KICKS];
-    uint8_t nkick;
-    /* the loudest note it started in the last block, for a ripple beyond the page */
+    uint8_t nhit;
+    g8_hit hit[G8_HITS];
+    /* the loudest note it started in the last block, for a ripple on the master */
     uint8_t out;
     uint8_t out_chain;
     uint32_t out_at;
@@ -135,10 +139,8 @@ typedef struct g8_page {
     uint32_t tick;                 /* musical time at the start of the next block */
     float tfrac;
     uint8_t running;               /* generators run; ripples and keys play either way */
-    g8_pool own_pool;
     g8_sound_rt srt[G8_PAGE_SOUNDS];
     g8_sus sus[G8_PAGE_SOUNDS];
-    g8_pose fpose[G8_PAGE_FIELDS], spose[G8_PAGE_SOUNDS];
     int8_t fstate_type[G8_PAGE_FIELDS];              /* the type each field's state belongs to */
     int32_t fstate[G8_PAGE_FIELDS][G8_PAGE_SOUNDS];  /* each field's own state, a value a sound */
     float ins_state[G8_PAGE_SOUNDS][G8_PAGE_FIELDS][G8_INSERT_STATE];
@@ -149,11 +151,8 @@ typedef struct g8_page {
     uint32_t notes[G8_PAGE_SOUNDS];   /* notes each sound has started, for the screen */
     float last_vel[G8_PAGE_SOUNDS];
     /* the block in progress */
-    float kick_vel;                /* a kick's strength while its step runs */
-    uint8_t kick_chain;
     uint32_t s0, t0;
     float f0, tps, len;
-    float tmp[G8_BLOCK_MAX];
     /* each note as it starts (tests log them), or 0 */
     void (*on_note)(void *ctx, int sound, uint32_t sample, float pitch, float vel, int chain);
     void *on_note_ctx;
@@ -167,23 +166,23 @@ g8_field *g8_patch_field(g8_patch *p, int i, int type, uint8_t id, float x, floa
 g8_sound *g8_patch_sound(g8_patch *p, int i, int type, uint8_t id, float x, float y, const float *u);
 /* Sets a sound's parameter by value (in its units), not knob position */
 void g8_sound_set(g8_sound *s, int param, float value);
-/* The page a new canvas starts with: the first preset */
-void g8_patch_default(g8_patch *p);
+/* A field of a type with the type's defaults, in place: for fields outside a page (the master's) */
+void g8_field_init(g8_field *f, int type, uint8_t id, float x, float y);
 
-/* work: the big buffers (fx.h), never 0 */
-void g8_page_init(g8_page *pg, g8_patch *p, float sr, int voices, struct g8_work *work);
-/* A page whose voices come from a pool shared with other pages: its sounds are owners base .. base + 5 */
-void g8_page_init_shared(g8_page *pg, g8_patch *p, float sr, g8_pool *pool, int base, struct g8_work *work);
+/* A page whose voices come from a pool shared with other pages: its sounds are owners base .. base + 3.
+ * work: the big buffers (fx.h), never 0 */
+void g8_page_init(g8_page *pg, g8_patch *p, float sr, g8_pool *pool, int base, struct g8_work *work);
 /* Writes n samples (n <= G8_BLOCK_MAX) of stereo, in -1..1: the mix and the buses, through the master level and
  * soft clip. */
 void g8_page_render(g8_page *pg, float *l, float *r, uint32_t n);
-/* Writes the mix alone and adds the page's sends to the buses: to be summed with other pages', then
+/* Writes the mix alone and adds the page's sends to the buses: to be placed and summed by the master, then
  * g8_fx_run and g8_master_out. */
 void g8_page_mix(g8_page *pg, float *l, float *r, uint32_t n);
 /* The master level and a gentle soft clip above 0.6, in place */
 void g8_master_out(float *l, float *r, uint32_t n);
-/* A ripple from beyond the page reached it at sample `at` (in the next block) with strength vel */
-void g8_page_kick(g8_page *pg, uint32_t at, float vel, int chain);
+/* The master plays the instrument at tick + tfrac (in the next block), as g8_hit says */
+void g8_page_hit(g8_page *pg, uint32_t tick, float tfrac, int32_t degree, float vel, uint32_t dur, int chain,
+                 int ripple);
 /* A held note on a sound, from a key: starts with the next block and sends a ripple. */
 void g8_page_key_on(g8_page *pg, int sound, float note, float vel);
 void g8_page_key_off(g8_page *pg, int sound, float note);
@@ -193,12 +192,13 @@ void g8_page_silence(g8_page *pg);
 void g8_page_stop(g8_page *pg);
 /* Stops one sound's voices: for a sound whose type is about to change */
 void g8_page_stop_sound(g8_page *pg, int sound);
-/* A page switched off: its clock keeps time for n samples, its voices stop, nothing plays; its sustained
- * sounds start again from silence */
+/* A page with nothing in it: its clock keeps time for n samples, nothing plays */
 void g8_page_idle(g8_page *pg, uint32_t n);
 int g8_page_voices(const g8_page *pg);
 /* How far a ripple has spread, in world units, `samples` after it left */
 float g8_page_ripple_radius(const g8_page *pg, uint32_t samples);
+/* A shape's depth at a point: 1 at the centre, 0 at the edge, below 0 outside */
+float g8_pose_depth(const g8_pose *f, int shape, float px, float py);
 /* A field's depth at a point: 1 at the centre, 0 at the edge, below 0 outside */
 float g8_field_depth(const g8_field *f, int shape, float px, float py);
 

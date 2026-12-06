@@ -66,3 +66,14 @@ void g8_motion_at(const g8_motion *m, uint32_t seed, uint32_t id, uint32_t tick,
             *scale = 0.05f;
     }
 }
+
+void g8_motion_clear(g8_motion *m)
+{
+    m->type = G8_MOT_NONE;
+    m->rsv[0] = m->rsv[1] = m->rsv[2] = 0;
+    m->beats = 32.0f;
+    m->size = 0.0f;
+    m->shape = 0.0f;
+    m->breathe = 0.0f;
+    m->breathe_beats = 32.0f;
+}

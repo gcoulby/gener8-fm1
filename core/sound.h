@@ -21,7 +21,7 @@
 #define G8_MAX_PARAMS 12
 #define G8_SOUND_COEFS 16
 #define G8_VOICE_STATE 16
-#define G8_SUS_STATE 48
+#define G8_SUS_STATE 36
 
 enum { G8_U_PLAIN, G8_U_TIME, G8_U_PCT, G8_U_HZ, G8_U_CENTS, G8_U_INT };
 

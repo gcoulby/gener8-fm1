@@ -52,8 +52,9 @@ typedef struct {
 } g8_event;
 
 struct g8_page;
+typedef struct g8_field_ctx g8_field_ctx;
 
-typedef struct {
+struct g8_field_ctx {
     struct g8_page *page;
     uint32_t seed;
     uint32_t id;          /* the field's own id: its random stream */
@@ -61,10 +62,13 @@ typedef struct {
     uint32_t t0;          /* the block's start, whole ticks */
     float f0;             /* and fraction */
     float len;            /* the block's length in ticks */
-    int32_t *state;       /* the field's own, a value for each sound: kept between blocks, 0 when the field is new */
-} g8_field_ctx;
+    int32_t *state;       /* the field's own, a value for each member: kept between blocks, 0 when the field is new */
+    /* where a generator's notes go: 0 for a page's sounds; the master sets its own, to play instruments */
+    void (*emit)(const g8_field_ctx *c, int member, uint32_t tick, int32_t degree, float vel, uint32_t dur_ticks);
+    void *owner;          /* the emit's own */
+};
 
-/* Generators call this for each note: degree is scale steps above the sound's own note */
+/* Generators call this for each note: degree is scale steps above the member's own note */
 void g8_emit(const g8_field_ctx *c, int sound, uint32_t tick, int32_t degree, float vel, uint32_t dur_ticks);
 
 /* The first multiple of period at or after the block's start */
@@ -95,7 +99,7 @@ typedef struct {
     void (*schedule)(const g8_field_ctx *c, const g8_member *m, int nm);
     /* transformer: change e; return 0 to drop it */
     int (*transform)(const g8_field_ctx *c, g8_event *e, float depth);
-    /* generator: the notes of its step `index`, all at `tick`: what a kick from another page fires */
+    /* generator: the notes of its step `index`, all at `tick` (its schedule plays these on the clock) */
     void (*step)(const g8_field_ctx *c, const g8_member *m, int nm, uint32_t index, uint32_t tick);
     /* fx insert: colours one sound's block in place, depth 0..1; r is 0 for a mono sound; st is that sound's
      * G8_INSERT_STATE floats */

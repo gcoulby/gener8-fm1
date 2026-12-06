@@ -10,6 +10,7 @@
 enum { P_TONE, P_SPREAD, P_DRIFT, P_SUB, NP };
 enum { C_TONE, C_SPREAD, C_DRIFT, C_SUB, C_KP, C_KA };
 enum { S_P0, S_P1, S_P2, S_PITCH, S_ACC, S_ACCPK, S_L0, S_L1, S_R0, S_R1 };
+typedef char state_fits[S_R1 < G8_SUS_STATE ? 1 : -1];
 
 static const g8_param_spec PARAMS[NP] = {
     {"TONE", 80.0f, 6000.0f, 6.228819f, 0.466684f, G8_U_HZ},

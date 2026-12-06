@@ -3,19 +3,23 @@
 A firmware for the M-VAVE FM-1 that carries the feel of [Gener8](https://github.com/gcoulby/gener8), generative
 music where layout is the patch, onto the device: its screen, keys and encoders.
 
-Status: early. Several pages run together on a master canvas. Each page is a small Gener8 canvas of fields and
-sounds: generators make notes, transformers change them, an xy map gives pitch up the screen and pan across, and
-effect fields colour whatever sounds sit inside them. Every note sends a ripple out that plays the sounds it
-reaches. Sustained sounds (drone, pad, additive) need no notes at all: they sound for as long as the page runs,
-and a ripple only accents them. Objects can move on their own (orbit, drift, shuttle, pendulum, lissajous), and
-fields can breathe (grow and shrink).
+Status: early. The main screen is a master canvas of instruments. You place instruments on it, move them, and set
+their motion. GLO goes into the selected instrument: its own canvas, with its own map (pitch up, pan across), its
+own generators and transformers, its own effects (inserts) and up to four sounds, all acting on that instrument
+alone. GLO again comes back out. The master has fields of its own too: a master generator plays whichever
+instruments sit inside it, master transformers thin those notes, and master effects (filter, reverb, shimmer,
+chorus, delay) colour whatever passes through them. Where an instrument sits on the master sets its pan, its size
+sets its level.
 
-On the master canvas each page is a disc. A page's loudest note sends a ripple out from it, and a listening page
-that the ripple reaches turns its generators one step. All pages share one voice pool (16 voices) and the
+Ripples are how instruments play each other. An instrument's loudest note sends a ripple out across the master, and
+an instrument it reaches plays. Inside an instrument, ripples run from sound to sound as in Gener8. Sustained sounds
+(drone, pad, additive) need no notes at all: they sound while the canvas runs, and a note only accents them.
+
+There are 16 instrument slots and 8 master field slots. All instruments share one voice pool (16 voices) and the
 effects' buses. The header shows the audio render's load, average and peak.
 
-The first canvas starts with page 1 on CHOIR, a slow cloud of drones and pads. Pages 2 to 4 hold AMBIENT, LOOPS
-and BELLS, switched off until GLO turns them on.
+The first canvas is CHOIR, a slow cloud of drones and pads: an additive voice orbiting, two pads moving, and a
+drone, under a shimmer, a breathing filter and a chorus on the master.
 
 ### What there is
 
@@ -26,33 +30,37 @@ and BELLS, switched off until GLO turns them on.
 | Transformers | PROB |
 | Map | XY |
 | Effects | FILTER (on what is inside it), REVERB, SHIMMER, CHORUS, DELAY (sends, by how deep inside a sound is) |
-| Presets | CHOIR, AMBIENT, LOOPS, BELLS |
+| Presets | CHOIR, AMBIENT, LOOPS, BELLS (whole canvases) |
 
 ## Controls
 
-| Control | What it does |
-| --- | --- |
-| SELECT | Step through the objects of the layer shown (on the master: the pages; in TYPE: every slot, empty ones too) |
-| ALGORITHM | Show the next or previous page |
-| PRESETS | Load the next or previous preset into the page shown, with its tempo and key |
-| HOME | Place the selected object: K1 x, K2 y, K3 size, K4 ripple reach (a sound) or first value (a field) |
-| EDIT | The selected object's own values, four at a time; EDIT again shows the next four |
-| ENV | Sounds: their envelope |
-| ARP / SEQ | Generators / transformers: their values |
-| SEL | The map and key: K1 key, K2 scale, K3 lowest and K4 highest pitch |
-| LFO | Motion of the selected object: K1 type, K2 beats per cycle, K3 size, K4 shape; LFO again: breathing (K1 depth, K2 beats) |
-| FX | Effect fields: their values |
-| REC | What the selected slot holds: K1 steps through the types and empty, so objects can be added and removed |
-| GLO | The master canvas: K1 x, K2 y, K3 reach, K4 mode (off, run, listen) of the page; again: tempo and seed |
-| Keys | Play the selected sound; their notes ripple too |
-| PLAY | Start or stop the page (sustained sounds fade out) |
-| OCT- / OCT+ | Octave down / up |
-| SAVE | Keep everything across power-off |
-| MASTER | Volume |
+| Control | On the master | Inside an instrument |
+| --- | --- | --- |
+| SELECT | Step through the master's fields and instruments (in TYPE: every slot, empty ones too) | Step through its fields and sounds |
+| GLO | Go into the selected instrument | Back out to the master |
+| ALGORITHM | Zoom: all of the canvas, half, close | The next or previous instrument |
+| PRESETS | Load the next or previous preset canvas, with its tempo and key | The same |
+| HOME | Place: K1 x, K2 y, K3 size, K4 ripple reach (an instrument) or first value (a field) | The same, for its fields and sounds |
+| EDIT | A field's values, or an instrument's first sound's values, four at a time; EDIT again shows the next four | A field's or sound's values |
+| ENV | An instrument's first sound's envelope | A sound's envelope |
+| ARP / SEQ | Master generators / transformers | Its generators / transformers |
+| SEL | K1 key, K2 scale, K3 tempo, K4 seed | K1 key, K2 scale, K3 lowest and K4 highest pitch of its map |
+| LFO | Motion: K1 type, K2 beats per cycle, K3 size, K4 shape; LFO again: breathing (K1 depth, K2 beats) | The same |
+| FX | Master effects | Its own effects |
+| REC | K1: what the slot holds. An instrument slot takes its first sound's type, or NONE to remove it; an empty slot becomes a new instrument | K1: what the slot holds |
+| Keys | Play the selected instrument's first sound | Play the selected sound |
+| PLAY | Start or stop the canvas (sustained sounds fade out) | |
+| OCT- / OCT+ | Octave down / up | |
+| SAVE | Keep everything across power-off | |
+| MASTER | Volume | |
 
-Colour shows role: generators amber, transformers teal, maps steel blue, effects violet; each sound has its own
-colour, and so do its ripples. Sounds' shapes show their type: FM a disc, SUB a triangle, PAD a hexagon, ADDITIVE a
-pentagon, DRONE a ring. On the master canvas running pages are amber, listening pages teal.
+An instrument's effects are inserts (the filter). The buses (reverb, shimmer, chorus, delay) are shared by every
+instrument, so they live on the master.
+
+Colour shows role: generators amber, transformers teal, maps steel blue, effects violet. Each instrument has its own
+colour on the master, and so do its ripples. A sound's shape shows its type: FM a disc, SUB a triangle, PAD a
+hexagon, ADDITIVE a pentagon, DRONE a ring. On the master an instrument takes its first sound's shape, with a dot
+for each other sound it holds.
 
 ## Layout
 

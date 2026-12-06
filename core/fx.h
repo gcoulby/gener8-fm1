@@ -2,13 +2,14 @@
  * Copyright (C) 2026 Graham Coulby */
 /* The effects and the engine's big work buffers.
  *
- * Inserts colour one sound at a time (a filter): their state is small and
- * lives with the page. Buses are shared sends: every sound inside a bus field
+ * Inserts colour one sound at a time (a filter), or on the master one
+ * instrument at a time: their state is small and lives with the page or the
+ * master. Buses are shared sends: every sound or instrument inside a bus field
  * sends to it, as much as its depth, and the bus's output (wet only) joins the
- * mix. There is one bus of each kind for the whole instrument, because their
+ * mix. There is one bus of each kind for the whole canvas, because their
  * delay lines are big: a reverb and a shimmer share the space bus, and the
- * fields that feed a bus set it in layer order, the first to set a value
- * keeping it for that block.
+ * fields that feed a bus set it, the master's first, then in layer order, the
+ * first to set a value keeping it for that block.
  *
  * g8_work holds everything big (the bus lines, each sound's scratch buffers):
  * the firmware puts it in the platform's pool of RAM, the host tests in plain
@@ -70,6 +71,8 @@ typedef struct {
 
 typedef struct g8_work {
     float sb[G8_PAGE_SOUNDS][2][G8_BLOCK_MAX];   /* each sound's own two channels, in the block being made */
+    g8_pose fpose[G8_PAGE_FIELDS];               /* and where its page's objects are in it (pages are made one by */
+    g8_pose spose[G8_PAGE_SOUNDS];               /* one, so they share these) */
     float bus[G8_NBUS][2][G8_BLOCK_MAX];         /* the sends to each bus */
     float bp[G8_NBUS][G8_BUS_PARAMS];            /* each bus's parameters, set by its fields this block */
     uint8_t have[G8_NBUS][G8_BUS_PARAMS];        /* which are set */

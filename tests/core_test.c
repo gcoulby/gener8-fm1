@@ -4,13 +4,14 @@
  *   tests/core_test [GOLDEN_FILE] [--update]
  * Checks the maths against libm, the random hash against Gener8's, the FM
  * voice, the page engine (pulse, probability, ripples, keys), sustained
- * sounds, motion, inserts and buses, the presets, the master canvas (pages
- * rippling into each other, the shared voice cap), determinism, and the hash
- * of each render and note log against the golden file.
+ * sounds, motion, inserts and buses, the master canvas (instruments played by
+ * master generators and by each other's ripples, isolated from each other,
+ * the shared voice cap), the presets, determinism, and the hash of each render
+ * and note log against the golden file.
  *
- * The page and canvas tests play fixtures: the first page this firmware
- * played (FM bells on a pulse) and its first canvas of four pages, kept here
- * as they were so their note logs check the engine's timing over time. */
+ * The page tests play a fixture: the first page this firmware played (FM bells
+ * on a pulse), cut to the four sounds an instrument holds, so its note log
+ * checks the engine's timing over time. */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -267,10 +268,20 @@ typedef struct {
 
 static g8_patch patch;
 static g8_page page;
+static g8_pool pool;
+
+/* the page alone, on a pool of its own */
+static void page_start(void)
+{
+    g8_work_init(&work);
+    g8_fx_silence(&work);
+    g8_pool_init(&pool, G8_VOICES);
+    g8_page_init(&page, &patch, SR, &pool, 0, &work);
+}
 
 /* --------------------------------------------------------------- fixtures --- */
 
-/* the first page: six FM sounds round a pulse and a probability, the map's pitch 48..84 */
+/* the first page: FM sounds round a pulse and a probability, the map's pitch 48..84 (its first four sounds) */
 static void m2_page(g8_patch *p)
 {
     static const float VOICE[G8_PAGE_SOUNDS][8] = {
@@ -278,11 +289,9 @@ static void m2_page(g8_patch *p)
         {0.0667f, 0.15f, -1, -1, -1, -1, -1, 0.70f},
         {0.8667f, 0.2f, -1, -1, -1, 0.716f, -1, 0.767f},
         {0.2f, 0.4f, -1, -1, -1, -1, -1, -1},
-        {0.0f, 0.25f, -1, 0.3f, -1, -1, -1, -1},
-        {0.6f, 0.1f, -1, -1, 0.3f, -1, -1, -1},
     };
     static const float POS[G8_PAGE_SOUNDS][2] = {
-        {-240.0f, 120.0f}, {-120.0f, -10.0f}, {-10.0f, -100.0f}, {110.0f, -40.0f}, {0.0f, 70.0f}, {-80.0f, 200.0f},
+        {-240.0f, 120.0f}, {-120.0f, -10.0f}, {-10.0f, -100.0f}, {110.0f, -40.0f},
     };
     int i, fm = g8_sound_type_find("FM");
     g8_patch_clear(p);
@@ -297,57 +306,6 @@ static void m2_page(g8_patch *p)
         g8_patch_sound(p, i, fm, (uint8_t)(101 + i), POS[i][0], POS[i][1], VOICE[i]);
 }
 
-/* the first canvas's pages: 0 the first page, 1 low and slow, 2 high bells, 3 a second low page */
-static void m3_page(g8_patch *p, int which)
-{
-    static const float LOW[4][8] = {
-        {0.0667f, 0.12f, -1, 0.2f, -1, -1, -1, 0.8f},
-        {0.0f, 0.25f, -1, 0.3f, -1, -1, -1, -1},
-        {0.2f, 0.2f, -1, -1, -1, -1, -1, -1},
-        {0.0667f, 0.3f, -1, -1, 0.25f, -1, -1, -1},
-    };
-    static const float LOW_POS[4][2] = {{-60.0f, -90.0f}, {70.0f, -60.0f}, {20.0f, 60.0f}, {200.0f, -120.0f}};
-    static const float BELL[5][8] = {
-        {-1, 0.35f, -1, -1, -1, -1, -1, -1},
-        {0.8667f, 0.2f, -1, -1, -1, 0.9f, -1, 0.85f},
-        {0.6f, 0.15f, -1, -1, -1, -1, -1, -1},
-        {-1, 0.25f, -1, -1, -1, -1, -1, 0.85f},
-        {0.2f, 0.3f, -1, -1, -1, -1, -1, -1},
-    };
-    static const float BELL_POS[5][2] = {{10.0f, 100.0f}, {130.0f, 20.0f}, {60.0f, -40.0f}, {-90.0f, 120.0f}, {-70.0f, -80.0f}};
-    int i, fm = g8_sound_type_find("FM");
-    m2_page(p);
-    if (which == 0)
-        return;
-    for (i = 0; i < G8_PAGE_SOUNDS; i++)
-        p->sound[i].type = -1;
-    p->field[2].type = -1;
-    if (which == 1 || which == 3) {
-        p->field[0].axis_min[1] = 36.0f;
-        p->field[0].axis_max[1] = 72.0f;
-        p->field[1].x = 0.0f;
-        p->field[1].y = -20.0f;
-        p->field[1].w = p->field[1].h = 300.0f;
-        p->field[1].hnd[0] = 0.375f;
-        p->field[1].hnd[1] = 6.0f / 14.0f;
-        for (i = 0; i < 4; i++)
-            g8_patch_sound(p, i, fm, (uint8_t)(101 + i), LOW_POS[i][0] * (which == 3 ? -1.0f : 1.0f), LOW_POS[i][1],
-                           LOW[i]);
-    } else {
-        p->field[0].axis_min[1] = 60.0f;
-        p->field[0].axis_max[1] = 96.0f;
-        p->field[1].x = 60.0f;
-        p->field[1].y = 40.0f;
-        p->field[1].w = p->field[1].h = 260.0f;
-        p->field[1].hnd[0] = 0.19f;
-        g8_patch_field(p, 2, g8_field_type_find("PROB"), 3, 100.0f, 80.0f);
-        p->field[2].w = p->field[2].h = 160.0f;
-        p->field[2].hnd[0] = 0.5f;
-        for (i = 0; i < 5; i++)
-            g8_patch_sound(p, i, fm, (uint8_t)(101 + i), BELL_POS[i][0], BELL_POS[i][1], BELL[i]);
-    }
-}
-
 /* Renders the patch for `seconds`; the audio hash, peak, the most voices at once and the note log */
 static uint32_t render_page(float seconds, const key_event *keys, int nkeys, note_log *g, float *peak, int *most,
                             int running)
@@ -358,9 +316,7 @@ static uint32_t render_page(float seconds, const key_event *keys, int nkeys, not
     int ki = 0, mv = 0;
     memset(g, 0, sizeof *g);
     g->hash = 0x811c9dc5u;
-    g8_work_init(&work);
-    g8_fx_silence(&work);
-    g8_page_init(&page, &patch, SR, G8_VOICES, &work);
+    page_start();
     page.running = (uint8_t)running;
     page.on_note = log_note;
     page.on_note_ctx = g;
@@ -470,133 +426,6 @@ static void test_page(void)
 }
 
 
-/* ---------------------------------------------------------------- master --- */
-
-static g8_master_patch mpatch;
-static g8_master master;
-
-typedef struct {
-    note_log page[G8_PAGES];
-    uint32_t hash;
-    int n;
-} master_log;
-
-static uint32_t render_master(float seconds, master_log *g, float *peak, int *most)
-{
-    size_t total = (size_t)(seconds * SR), done = 0;
-    float l[BLOCK], r[BLOCK], pk = 0.0f;
-    uint32_t h = 0x811c9dc5u;
-    int mv = 0, p;
-    memset(g, 0, sizeof *g);
-    g8_master_init(&master, &mpatch, SR, &work);
-    g8_fx_silence(&work);
-    for (p = 0; p < G8_PAGES; p++) {
-        g->page[p].hash = 0x811c9dc5u;
-        master.page[p].on_note = log_note;
-        master.page[p].on_note_ctx = &g->page[p];
-    }
-    while (done < total) {
-        uint32_t n = BLOCK, k;
-        int v;
-        if (total - done < n)
-            n = (uint32_t)(total - done);
-        g8_master_render(&master, l, r, n);
-        for (k = 0; k < n; k++) {
-            float a = fabsf(l[k]) > fabsf(r[k]) ? fabsf(l[k]) : fabsf(r[k]);
-            if (!(a <= 1.0f))
-                pk = 2.0f;
-            else if (a > pk)
-                pk = a;
-        }
-        h ^= hash_floats(l, n);
-        h *= 0x01000193u;
-        h ^= hash_floats(r, n);
-        h *= 0x01000193u;
-        v = g8_pool_active(&master.pool);
-        if (v > mv)
-            mv = v;
-        done += n;
-    }
-    g->hash = 0x811c9dc5u;
-    for (p = 0; p < G8_PAGES; p++) {
-        hash_u32(&g->hash, g->page[p].hash);
-        g->n += g->page[p].n;
-    }
-    *peak = pk;
-    *most = mv;
-    return h;
-}
-
-/* the first canvas: page 1 running, 2 and 3 listening, 4 off */
-static void m3_canvas(g8_master_patch *mp)
-{
-    static const g8_slot SLOT[G8_PAGES] = {
-        {-220.0f, 40.0f, 400.0f, G8_SLOT_RUN, {0}},
-        {-30.0f, -60.0f, 400.0f, G8_SLOT_LISTEN, {0}},
-        {170.0f, 90.0f, 400.0f, G8_SLOT_LISTEN, {0}},
-        {250.0f, -150.0f, 400.0f, G8_SLOT_OFF, {0}},
-    };
-    int i;
-    memset(mp, 0, sizeof *mp);
-    mp->seed = 2024u;
-    mp->tempo = 90.0f;
-    mp->root = 2;
-    mp->scale = 6;
-    for (i = 0; i < G8_PAGES; i++) {
-        mp->slot[i] = SLOT[i];
-        m3_page(&mp->page[i], i);
-    }
-}
-
-static void test_master(void)
-{
-    master_log g, g2;
-    float pk, pk2;
-    int most, most2;
-    uint32_t h1, h2;
-    printf("master\n");
-    m3_canvas(&mpatch);
-    h1 = render_master(20.0f, &g, &pk, &most);
-    h2 = render_master(20.0f, &g2, &pk2, &most2);
-    printf("  default, 20 s: notes by page %d %d %d %d; kicks %u %u; %d voices at most; peak %.3f\n", g.page[0].n,
-           g.page[1].n, g.page[2].n, g.page[3].n, (unsigned)master.kicks[1], (unsigned)master.kicks[2], most, pk);
-    check(h1 == h2 && g.hash == g2.hash, "the same canvas renders the same twice");
-    check(pk > 0.05f && pk <= 1.0f, "it sounds, finite and within full scale");
-    check(g.page[0].n > 0, "the running page plays on the clock");
-    check(g.page[1].n > 0 && g.page[2].n > 0, "listening pages play when ripples from other pages reach them");
-    check(g.page[3].n == 0, "a page switched off is silent");
-    check(master.kicks[0] == 0, "a running page does not listen");
-    check(most <= G8_MASTER_VOICES, "all pages stay within the shared voice cap");
-    record("master/default/audio", h1);
-    record("master/default/notes", g.hash);
-
-    /* page 2 moved out of everyone's reach: nothing reaches it */
-    mpatch.slot[2].x = 390.0f;
-    mpatch.slot[2].y = 230.0f;
-    mpatch.slot[1].x = -390.0f;
-    mpatch.slot[1].y = -230.0f;
-    render_master(20.0f, &g2, &pk, &most);
-    printf("  page 2 far away: its notes %d (were %d)\n", g2.page[2].n, g.page[2].n);
-    check(g2.page[2].n == 0, "a page beyond every reach stays quiet");
-
-    /* stopped: nothing on the clock, so nothing ripples */
-    g8_master_patch_default(&mpatch);
-    g8_master_init(&master, &mpatch, SR, &work);
-    {
-        float l[BLOCK], r[BLOCK];
-        int i, any = 0;
-        master.running = 0;
-        for (i = 0; i < 200; i++) {
-            uint32_t k;
-            g8_master_render(&master, l, r, BLOCK);
-            for (k = 0; k < BLOCK; k++)
-                any |= l[k] != 0.0f || r[k] != 0.0f;
-        }
-        check(!any, "stopped, the canvas is silent");
-    }
-}
-
-
 /* ------------------------------------------------------------ M4 engine --- */
 
 /* the energy of a render of the patch (sum of squares, both channels) from `from` to `to` seconds */
@@ -608,9 +437,7 @@ static double energy(float from, float to, int running, note_log *g, int *most)
     int mv = 0;
     memset(g, 0, sizeof *g);
     g->hash = 0x811c9dc5u;
-    g8_work_init(&work);
-    g8_fx_silence(&work);
-    g8_page_init(&page, &patch, SR, G8_VOICES, &work);
+    page_start();
     page.running = (uint8_t)running;
     page.on_note = log_note;
     page.on_note_ctx = g;
@@ -731,9 +558,7 @@ static void test_engine(void)
             for (int pass = 0; pass < 2; pass++) {
                 if (pass == 1)
                     patch.field[1].type = patch.field[2].type = -1;
-                g8_work_init(&work);
-                g8_fx_silence(&work);
-                g8_page_init(&page, &patch, SR, G8_VOICES, &work);
+                page_start();
                 page.running = 0;
                 done = 0;
                 ki = 0;
@@ -762,6 +587,156 @@ static void test_engine(void)
     }
 }
 
+/* ---------------------------------------------------------------- master --- */
+
+static g8_master_patch mpatch;
+static g8_master master;
+
+typedef struct {
+    note_log inst[G8_INSTRUMENTS];
+    uint32_t hash;
+    int n;
+} master_log;
+
+/* Renders the canvas for `seconds`: the audio hash, the notes of each instrument, peak and the most voices at once;
+ * energy (both channels' sum of squares) from `from` seconds on */
+static uint32_t render_master(float seconds, master_log *g, float *peak, int *most, int running, float from,
+                              double *energy_out)
+{
+    size_t total = (size_t)(seconds * SR), done = 0;
+    float l[BLOCK], r[BLOCK], pk = 0.0f;
+    uint32_t h = 0x811c9dc5u;
+    double e = 0.0;
+    int mv = 0, i;
+    memset(g, 0, sizeof *g);
+    g8_master_init(&master, &mpatch, SR, &work);
+    g8_fx_silence(&work);
+    master.running = (uint8_t)running;
+    for (i = 0; i < G8_INSTRUMENTS; i++) {
+        g->inst[i].hash = 0x811c9dc5u;
+        master.page[i].on_note = log_note;
+        master.page[i].on_note_ctx = &g->inst[i];
+    }
+    while (done < total) {
+        uint32_t n = BLOCK, k;
+        int v;
+        if (total - done < n)
+            n = (uint32_t)(total - done);
+        g8_master_render(&master, l, r, n);
+        for (k = 0; k < n; k++) {
+            float a = fabsf(l[k]) > fabsf(r[k]) ? fabsf(l[k]) : fabsf(r[k]);
+            if (!(a <= 1.0f))
+                pk = 2.0f;
+            else if (a > pk)
+                pk = a;
+            if ((float)done >= from * SR)
+                e += (double)l[k] * l[k] + (double)r[k] * r[k];
+        }
+        h ^= hash_floats(l, n);
+        h *= 0x01000193u;
+        h ^= hash_floats(r, n);
+        h *= 0x01000193u;
+        v = g8_pool_active(&master.pool);
+        if (v > mv)
+            mv = v;
+        done += n;
+    }
+    g->hash = 0x811c9dc5u;
+    for (i = 0; i < G8_INSTRUMENTS; i++) {
+        hash_u32(&g->hash, g->inst[i].hash);
+        g->n += g->inst[i].n;
+    }
+    if (peak)
+        *peak = pk;
+    if (most)
+        *most = mv;
+    if (energy_out)
+        *energy_out = e;
+    return h;
+}
+
+/* instrument i at x, y: one FM sound, short, at the centre of its own canvas */
+static g8_patch *fm_inst(int i, float x, float y)
+{
+    static const float SHORT[8] = {-1, -1, -1, -1, 0.0f, 0.15f, -1, 0.1f};
+    g8_patch *p = g8_inst_new(&mpatch, i, x, y);
+    g8_patch_sound(p, 0, g8_sound_type_find("FM"), 101, 0.0f, 0.0f, SHORT);
+    return p;
+}
+
+static void test_master(void)
+{
+    master_log g, g2;
+    float pk;
+    int most, i, all;
+    uint32_t h1, h2;
+    double e1, e2;
+    int pulse = g8_field_type_find("PULSE"), filter = g8_field_type_find("FILTER"), drone = g8_sound_type_find("DRONE");
+    printf("master\n");
+
+    /* a master pulse plays the instrument inside it, and not one outside; nothing ripples (reach 0) */
+    g8_master_clear(&mpatch);
+    mpatch.tempo = 120.0f;
+    g8_master_field(&mpatch, 0, pulse, -300.0f, 0.0f)->hnd[0] = 0.5f;
+    fm_inst(0, -300.0f, 0.0f);
+    fm_inst(1, 300.0f, 0.0f);
+    mpatch.place[0].reach = mpatch.place[1].reach = 0.0f;
+    h1 = render_master(3.9f, &g, &pk, &most, 1, 0.0f, 0);   /* two bars, all but their last 0.1 s */
+    printf("  a master pulse, two bars: instrument 1 %d notes, instrument 2 %d\n", g.inst[0].n, g.inst[1].n);
+    check(g.inst[0].n == 8 * 2 && g.inst[1].n == 0, "a master pulse plays the instrument inside it, 8 of 16 a bar");
+    check(pk > 0.05f && pk <= 1.0f, "it sounds, within full scale");
+    record("master/pulse/audio", h1);
+    record("master/pulse/notes", g.hash);
+
+    /* its ripples on the master play the instrument they reach */
+    mpatch.place[0].reach = 12.0f;
+    mpatch.place[1].x = -100.0f;
+    render_master(4.0f, &g, &pk, &most, 1, 0.0f, 0);
+    printf("  instrument 2 within reach: %d notes, %d through ripples\n", g.inst[1].n, g.inst[1].chained);
+    check(g.inst[1].n > 0 && g.inst[1].chained == g.inst[1].n, "a master ripple plays the instrument it reaches");
+    mpatch.place[1].x = 700.0f;
+    render_master(4.0f, &g2, &pk, &most, 1, 0.0f, 0);
+    check(g2.inst[1].n == 0, "and not one beyond its reach");
+
+    /* stopped: nothing on the clock, so nothing plays or ripples */
+    render_master(3.0f, &g, &pk, &most, 0, 0.0f, 0);
+    check(g.n == 0 && pk == 0.0f, "stopped, the canvas is silent");
+
+    /* isolation: a closed filter on one instrument's own canvas leaves another untouched; a master filter darkens
+     * the instrument inside it */
+    g8_master_clear(&mpatch);
+    g8_patch_sound(g8_inst_new(&mpatch, 0, -200.0f, 0.0f), 0, drone, 101, 0.0f, 0.0f, 0);
+    g8_sound_set(&mpatch.inst[0].sound[0], 0, 6000.0f);
+    h1 = render_master(3.0f, &g, &pk, &most, 1, 2.0f, &e1);
+    fm_inst(1, 600.0f, 400.0f);   /* never played */
+    mpatch.place[1].reach = 0.0f;
+    g8_patch_field(&mpatch.inst[1], 1, filter, 2, 0.0f, 0.0f)->hnd[0] = 0.0f;
+    mpatch.inst[1].field[1].w = mpatch.inst[1].field[1].h = 1600.0f;
+    h2 = render_master(3.0f, &g, &pk, &most, 1, 2.0f, 0);
+    check(h1 == h2, "an instrument's own fields act on it alone");
+    g8_master_field(&mpatch, 0, filter, -200.0f, 0.0f)->hnd[0] = 0.0f;
+    render_master(3.0f, &g, &pk, &most, 1, 2.0f, &e2);
+    printf("  a drone: energy open %.3g, inside a closed master filter %.3g\n", e1, e2);
+    check(e2 < e1 * 0.5, "a master filter darkens the instrument inside it");
+
+    /* every instrument slot plays: sixteen instruments under one master pulse, on sixteen voices */
+    g8_master_clear(&mpatch);
+    mpatch.tempo = 120.0f;
+    g8_master_field(&mpatch, 0, pulse, 0.0f, 0.0f)->w = 1600.0f;
+    mpatch.field[0].h = 1600.0f;
+    mpatch.field[0].hnd[0] = 0.25f;
+    for (i = 0; i < G8_INSTRUMENTS; i++) {
+        fm_inst(i, -300.0f + (float)(i % 4) * 200.0f, -150.0f + (float)(i / 4) * 100.0f);
+        mpatch.place[i].reach = 0.0f;
+    }
+    render_master(4.0f, &g, &pk, &most, 1, 0.0f, 0);
+    for (i = 0, all = 1; i < G8_INSTRUMENTS; i++)
+        all &= g.inst[i].n > 0;
+    printf("  sixteen instruments: %d notes, %d voices at most, peak %.3f\n", g.n, most, pk);
+    check(all, "all sixteen instruments play");
+    check(most <= G8_MASTER_VOICES && pk <= 1.0f, "within the shared voice cap and full scale");
+}
+
 /* every preset: it sounds, within full scale, the same every time, and within the voice cap */
 static void test_presets(void)
 {
@@ -769,18 +744,20 @@ static void test_presets(void)
     int i;
     printf("presets\n");
     for (i = 0; i < G8_NPRESETS; i++) {
-        note_log g, g2;
+        master_log g, g2;
         float pk, pk2;
-        int most, most2;
+        int most, most2, k, chained = 0;
         uint32_t h1, h2;
-        g8_preset_load(&patch, i);
-        h1 = render_page(20.0f, 0, 0, &g, &pk, &most, 1);
-        h2 = render_page(20.0f, 0, 0, &g2, &pk2, &most2, 1);
+        g8_preset_load(&mpatch, i);
+        h1 = render_master(20.0f, &g, &pk, &most, 1, 0.0f, 0);
+        h2 = render_master(20.0f, &g2, &pk2, &most2, 1, 0.0f, 0);
+        for (k = 0; k < G8_INSTRUMENTS; k++)
+            chained += g.inst[k].chained;
         printf("  %-8s 20 s: %d notes (%d through ripples), %d voices at most, peak %.3f\n", g8_preset_names[i], g.n,
-               g.chained, most, pk);
+               chained, most, pk);
         check(h1 == h2 && g.hash == g2.hash, "renders the same twice");
         check(pk > 0.05f && pk <= 1.0f, "sounds, finite and within full scale");
-        check(most <= G8_VOICES, "within the voice cap");
+        check(most <= G8_MASTER_VOICES, "within the voice cap");
         snprintf(names[i][0], sizeof names[i][0], "preset/%s/audio", g8_preset_names[i]);
         snprintf(names[i][1], sizeof names[i][1], "preset/%s/notes", g8_preset_names[i]);
         record(names[i][0], h1);
@@ -844,8 +821,8 @@ int main(int argc, char **argv)
     test_fm();
     test_page();
     test_engine();
-    test_presets();
     test_master();
+    test_presets();
     failures += compare_golden(golden, update);
     printf(failures ? "core: %d FAILED\n" : "core: all passed\n", failures);
     return failures != 0;

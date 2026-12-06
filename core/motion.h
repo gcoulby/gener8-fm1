@@ -25,6 +25,9 @@ typedef struct {
 
 extern const char *const g8_motion_names[G8_NMOTIONS];
 
+/* No motion, with cycles of 32 beats ready for when one is chosen */
+void g8_motion_clear(g8_motion *m);
+
 /* Where an object is at musical time tick + tfrac (960 a beat), as an offset from home, and its size as a
  * multiple; id is its own random stream (drift) */
 void g8_motion_at(const g8_motion *m, uint32_t seed, uint32_t id, uint32_t tick, float tfrac, float *dx, float *dy,
