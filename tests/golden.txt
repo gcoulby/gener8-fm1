@@ -1,0 +1,6 @@
+# Golden render hashes of the engine core (tests/core_test.c). Rewritten only by
+# GOLDEN_UPDATE=1 tests/run_tests.sh, after an intended change of the sound.
+fm/default/one b900febe
+fm/default/chord d56b8184
+fm/default/steal e4627c5c
+fm/soft-sustain/one 8f09441f

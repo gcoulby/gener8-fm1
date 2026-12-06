@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MPL-2.0
+# GENER8-FM1's words for a screen reader (fm1-reader): the text on the screen <TAB> what to say.
+# url: https://gcoulby.github.io/gener8-fm1/words/
+GENER8	gener 8
+RATIO	ratio
+INDEX	index
+I.DECAY	index decay
+I.FLOOR	index floor
+ATTACK	attack
+DECAY	decay
+SUSTAIN	sustain
+RELEASE	release

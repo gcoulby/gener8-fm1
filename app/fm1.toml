@@ -1,0 +1,14 @@
+# GENER8-FM1's build settings (fm1-base's tools/build.py: ./build.sh)
+name = "GENER8"                # the build's files: gener8.fwsc, gener8-X.Y.fwsc
+id_prefix = "FM-1_83"          # package identity: dev FM-1_8300, releases FM-1_83XXYYZZ
+usb_manufacturer = "GENER8"
+usb_product = "GENER8 FM-1"
+ble = false                    # no Bluetooth
+include = ["../core"]          # the engine core (core/: plain C99, no FM-1)
+o2 = ["../core/*.c"]           # the engine at -O2, compiled apart
+words = "words.tsv"
+# the site
+tagline = "generative music where layout is the patch"
+repo = "https://github.com/gcoulby/gener8-fm1"
+licence = "MPL-2.0"
+credits = "Built on fm1-base and felucca-bsp, from Felucca by Leo Kuroshita (Hügelton Instruments)."

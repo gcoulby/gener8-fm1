@@ -1,0 +1,87 @@
+# GENER8-FM1 in fm1-base's host simulator (tests/run_tests.sh runs it):
+#   app/build/host/gener8-usb_host app/tests/basic.txt OUTDIR
+wait 600
+shot boot.png
+expect page 0
+expect voices 0
+# a key plays the FM sound: F3 + 7 = C4
+key 7 down 100
+wait 50
+expect note 60
+expect notes 1
+expect voices 1
+expect midi_out 1
+shot key.png
+key 7 up
+wait 50
+# a chord: three voices, with the first note still in its release
+key 0 down 90
+key 4 down 90
+key 7 down 90
+wait 50
+expect voices 4
+key 0 up
+key 4 up
+key 7 up
+# the knobs turn the operators page: K1 ratio, K2 index
+turn K1 5
+wait 100
+expect u0 450
+expect dirty 1
+turn K2 -3
+wait 100
+expect u1 270
+shot operators.png
+# ENV shows the amp page; K4 there is the release
+tap ENV
+wait 30
+expect page 1
+turn K4 -10
+wait 100
+expect u7 726
+shot amp.png
+# HOME goes back to the operators
+tap HOME
+wait 30
+expect page 0
+# octaves: OCT+ moves the keys up
+tap OCT+
+wait 30
+expect octave 1
+key 7 down 100
+wait 30
+expect note 72
+key 7 up
+# MIDI in plays too
+midi 90 45 64
+wait 30
+expect note 69
+wav note.wav
+wait 400
+wavstop
+expect peak_db_min -40
+midi 80 45 00
+# settings survive a reboot once saved
+tap SAVE
+wait 30
+expect dirty 0
+expect store_writes 1
+reboot
+wait 600
+expect page 0
+expect octave 1
+expect u0 450
+expect u7 726
+# eight keys at once: all eight voices, and the render stays inside its block's time
+key 0 down 100
+key 2 down 100
+key 4 down 100
+key 5 down 100
+key 7 down 100
+key 9 down 100
+key 11 down 100
+key 12 down 100
+wait 100
+expect voices 8
+shot eight.png
+wait 400

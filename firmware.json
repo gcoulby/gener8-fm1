@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "gener8",
+  "name": "GENER8",
+  "license": "MPL-2.0",
+  "tagline": "generative music where layout is the patch",
+  "source": "https://github.com/gcoulby/gener8-fm1",
+  "hardware": {
+    "models": ["FM-1"],
+    "flash": ["856014", "B36014"],
+    "features": ["usb-audio-in", "usb-audio-out", "velocity", "pressure", "screen-reader"]
+  },
+  "credits": "Built on fm1-base and felucca-bsp, from Felucca by Leo Kuroshita (Hügelton Instruments)."
+}
