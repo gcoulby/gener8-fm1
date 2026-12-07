@@ -69,7 +69,26 @@ typedef struct {
     float in_l, in_r, acc_l, acc_r;      /* the input's anti-alias filter and the sum of the samples to keep */
 } g8_delay;
 
+/* The notes of the block being made, shared by the pages as they are made one by one */
+#define G8_EVENTS 48
+/* Notes that wait for a later block (a transformer's echoes, a key between blocks), each tagged with its owner: a
+ * page's base + 1, or the master's G8_OWNER_MASTER. The last few places are kept for keys. */
+#define G8_LATER 64
+#define G8_LATER_KEYS 4
+#define G8_OWNER_MASTER 255u
+/* Fields' own state beyond a value a member (a Turing machine's register, a flock's birds): runs of chunks, each run
+ * tagged with its owner and field slot */
+#define G8_CHUNK 64
+#define G8_CHUNKS 32
+
 typedef struct g8_work {
+    g8_event ev[G8_EVENTS];
+    uint16_t ev_off[G8_EVENTS];                  /* each one's sample in the block */
+    int nev;
+    g8_event later[G8_LATER];                    /* in the order they came */
+    int nlater;
+    float chunk[G8_CHUNKS][G8_CHUNK / 4];
+    uint8_t chunk_owner[G8_CHUNKS], chunk_slot[G8_CHUNKS];   /* owner 0: free */
     float sb[G8_PAGE_SOUNDS][2][G8_BLOCK_MAX];   /* each sound's own two channels, in the block being made */
     g8_pose fpose[G8_PAGE_FIELDS];               /* and where its page's objects are in it (pages are made one by */
     g8_pose spose[G8_PAGE_SOUNDS];               /* one, so they share these) */
@@ -84,6 +103,22 @@ typedef struct g8_work {
 } g8_work;
 
 void g8_work_init(g8_work *w);
+
+/* Puts a note in the queue for a later block, as owner's; a key may take the places kept for keys. 0 if full. */
+int g8_later_push(g8_work *w, const g8_event *e, uint8_t owner, int key);
+/* Takes owner's notes that fall before the end of the block (t0 + f0, len ticks long) into out, in the order they
+ * came, at most cap; returns how many */
+int g8_later_take(g8_work *w, uint8_t owner, uint32_t t0, float f0, float len, g8_event *out, int cap);
+/* Forgets owner's waiting notes; owner 0: everyone's */
+void g8_later_drop(g8_work *w, uint8_t owner);
+
+/* A field's own state, bytes long: the run of chunks owner's slot has, or a new one, zeroed, with *fresh set; 0 if
+ * there is no room. */
+void *g8_state_get(g8_work *w, uint8_t owner, uint8_t slot, uint32_t bytes, int *fresh);
+/* The state owner's slot has, or 0: for reading it (drawing it), without making any */
+const void *g8_state_find(const g8_work *w, uint8_t owner, uint8_t slot);
+/* Frees owner's slot's state; slot -1: all of owner's; owner 0: everyone's */
+void g8_state_drop(g8_work *w, uint8_t owner, int slot);
 /* Runs the buses on what was sent to them this block and adds their output to l and r; clears the sends. */
 void g8_fx_run(g8_work *w, float *l, float *r, uint32_t n, float sr, float tempo);
 /* Silences every bus's tail */

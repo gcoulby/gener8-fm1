@@ -83,6 +83,10 @@ void g8_pool_start(g8_pool *p, g8_voice *v, const g8_sound_type *t, const float 
     v->age = ++p->clock;
     v->gate = 1;
     v->timed = 0;
+    v->gl_left = v->gl_len = 0;
+    if (v->kind != t)   /* stolen from another type: its state means nothing to this one, which starts it afresh */
+        v->stage = 0;   /* from the level it has, so it still does not click */
+    v->kind = t;
     t->note_on(v, coef, sr);
 }
 

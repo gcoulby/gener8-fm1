@@ -3,9 +3,10 @@
 #include "presets.h"
 #include "music.h"
 
-const char *const g8_preset_names[G8_NPRESETS] = {"CHOIR", "AMBIENT", "LOOPS", "BELLS", "INIT"};
+const char *const g8_preset_names[G8_NPRESETS] = {"CHOIR", "AMBIENT", "LOOPS", "BELLS", "CELLS", "BLOOM", "GEARS",
+                                                  "SWARM", "PEGS", "BELFRY", "SPROUT", "SIGNAL", "INIT"};
 
-enum { SC_MAJOR = 0, SC_LYDIAN = 1, SC_MAJ_PENT = 6 };
+enum { SC_MAJOR, SC_LYDIAN, SC_MIXOLYD, SC_DORIAN, SC_MINOR, SC_PHRYGIAN, SC_MAJ_PENT, SC_MIN_PENT };
 
 /* An instrument being laid out: positions are given where they sit in Gener8's patch, and land on its own canvas
  * relative to its place */
@@ -48,6 +49,17 @@ static g8_field *field(inst_b *b, int i, const char *type, float x, float y, flo
 {
     g8_field *f = g8_patch_field(b->p, i, g8_field_type_find(type), (uint8_t)(1 + i), x - b->cx, y - b->cy);
     handles(f, w, h0, h1);
+    return f;
+}
+
+/* a rectangular field, w by h */
+static g8_field *rect(inst_b *b, int i, const char *type, float x, float y, float w, float h, float h0, float h1)
+{
+    g8_field *f = field(b, i, type, x, y, 0.0f, h0, h1);
+    if (f) {
+        f->w = w;
+        f->h = h;
+    }
     return f;
 }
 
@@ -203,6 +215,199 @@ static void bells(g8_master_patch *mp)
     SOUND(&b, 0, "DRONE", 60.0f, -200.0f, 48.0f, 400.0f, 6.0f, 8.0f, 0.6f);
 }
 
+/* Gener8's cells.json: Life on a grid plays the four voices on it, one of them thinned; a pad swells on a slow
+ * pulse, and a high bell sounds only when the others' ripples reach it */
+static void cells(g8_master_patch *mp)
+{
+    inst_b b;
+    mp->seed = 31415u;
+    mp->tempo = 84.0f;
+    mp->root = 0;
+    mp->scale = SC_LYDIAN;
+    master_field(mp, 0, "REVERB", 0.0f, 0.0f, 1200.0f, 0.6f, 0.45f);
+    master_field(mp, 1, "DELAY", 150.0f, 80.0f, 400.0f, 0.33f, 0.4f);
+    b = inst(mp, 0, 0.0f, 40.0f, 48.0f);
+    rect(&b, 1, "GRID", 0.0f, 40.0f, 360.0f, 240.0f, 0.66f, 0.3f);
+    field(&b, 2, "PROB", -100.0f, 60.0f, 200.0f, 0.5f, 0.0f);
+    SOUND(&b, 0, "SUB", -120.0f, 100.0f, 34.0f, 0.3f, -1000.0f, -1000.0f, 1500.0f, 0.25f, 2.0f, 0.3f, 0.0f, 0.003f, 0.4f, 0.0f, 0.8f);
+    SOUND(&b, 1, "FM", 60.0f, 0.0f, 34.0f, 2.0f, 2.0f, 0.3f, -1000.0f, 0.002f, 1.2f, 0.0f, 1.5f);
+    SOUND(&b, 2, "SUB", 130.0f, 120.0f, 30.0f, 0.6f, -1000.0f, -1000.0f, 2200.0f, 0.2f, 1.5f, 0.25f, 0.0f, 0.002f, 0.3f, 0.0f, 0.6f);
+    SOUND(&b, 3, "FM", -60.0f, -40.0f, 36.0f, 3.5f, 2.4f, 0.5f, 0.02f, 0.002f, 3.5f, 0.0f, 4.0f);
+    b = inst(mp, 1, 300.0f, 220.0f, 26.0f);
+    SOUND(&b, 0, "FM", 300.0f, 220.0f, 48.0f, 4.0f, 1.5f, 0.3f, -1000.0f, 0.002f, 2.0f, 0.0f, 2.0f);
+    b = inst(mp, 2, -350.0f, -120.0f, 46.0f);
+    field(&b, 1, "PULSE", -350.0f, -120.0f, 180.0f, 0.06f, 1.0f);
+    SOUND(&b, 0, "PAD", -350.0f, -120.0f, 48.0f, 800.0f, -1000.0f, -1000.0f, 2.0f, 6.0f, 0.3f);
+}
+
+/* Gener8's bloom.json: a strum held long on an FM and a soft subtractive, rain on a bell stacked into harmony, an
+ * additive under it all, opening into chorus and shimmer */
+static void bloom(g8_master_patch *mp)
+{
+    inst_b b;
+    mp->seed = 6600u;
+    mp->tempo = 66.0f;
+    mp->root = 7;
+    mp->scale = SC_MIXOLYD;
+    master_field(mp, 0, "SHIMMER", 0.0f, 0.0f, 1400.0f, 0.8f, 0.5f);
+    master_field(mp, 1, "CHORUS", -100.0f, 0.0f, 360.0f, 0.3f, 0.6f);
+    b = inst(mp, 0, -70.0f, -20.0f, 48.0f);
+    field(&b, 1, "STRUM", -100.0f, 0.0f, 320.0f, 0.75f, 0.6f);
+    field(&b, 2, "HOLD", -100.0f, 0.0f, 200.0f, 0.3f, 0.0f);
+    SOUND(&b, 0, "FM", -100.0f, 20.0f, 42.0f, 1.0f, 1.5f, 0.6f, 0.12f, 0.004f, 4.0f, 0.3f, 5.0f);
+    SOUND(&b, 1, "SUB", -40.0f, -60.0f, 36.0f, 0.05f, 8.0f, 5.0f, 700.0f, 0.1f, 1.2f, 3.0f, 0.4f, 0.25f, 3.0f, 0.6f, 7.0f);
+    b = inst(mp, 1, 250.0f, 200.0f, 30.0f);
+    field(&b, 1, "RAIN", 250.0f, 180.0f, 300.0f, 0.2f, 0.4f);
+    field(&b, 2, "HARMONY", 250.0f, 180.0f, 160.0f, 0.5f, 0.5f);
+    SOUND(&b, 0, "FM", 250.0f, 200.0f, 48.0f, 3.5f, 2.4f, 0.5f, 0.02f, 0.002f, 3.5f, 0.0f, 4.0f);
+    b = inst(mp, 2, 0.0f, -170.0f, 40.0f);
+    SOUND(&b, 0, "ADDITIVE", 0.0f, -170.0f, 48.0f, 10.0f, 1.7f, 0.3f, 0.6f);
+}
+
+/* Interlocking rhythms: polyrhythms on three FM plucks, two subtractive plucks drifting out of phase, a bell that
+ * bounces like a dropped ball, and a drone */
+static void gears(g8_master_patch *mp)
+{
+    inst_b b;
+    mp->seed = 909u;
+    mp->tempo = 96.0f;
+    mp->root = 0;
+    mp->scale = SC_DORIAN;
+    master_field(mp, 0, "REVERB", 0.0f, 0.0f, 1400.0f, 0.6f, 0.5f);
+    master_field(mp, 1, "DELAY", 180.0f, 60.0f, 520.0f, 0.33f, 0.45f);
+    b = inst(mp, 0, -220.0f, 60.0f, 48.0f);
+    field(&b, 1, "POLY", -220.0f, 60.0f, 300.0f, 0.5f, 0.6f);
+    SOUND(&b, 0, "FM", -260.0f, 110.0f, 36.0f, 2.0f, 1.2f, 0.4f, 0.0f, 0.002f, 0.6f, 0.0f, 0.8f);
+    SOUND(&b, 1, "FM", -170.0f, 50.0f, 34.0f, 3.0f, 1.0f, 0.4f, 0.0f, 0.002f, 0.5f, 0.0f, 0.7f);
+    SOUND(&b, 2, "FM", -240.0f, 10.0f, 38.0f, 1.0f, 0.8f, 0.5f, 0.0f, 0.002f, 0.8f, 0.0f, 1.0f);
+    b = inst(mp, 1, 160.0f, 80.0f, 40.0f);
+    field(&b, 1, "PHASE", 160.0f, 80.0f, 300.0f, 0.33f, 0.5f);
+    SOUND(&b, 0, "SUB", 120.0f, 110.0f, 36.0f, 0.4f, -1000.0f, -1000.0f, 1800.0f, 0.2f, 1.5f, 0.25f, 0.0f, 0.002f, 0.35f, 0.0f, 0.5f);
+    SOUND(&b, 1, "SUB", 200.0f, 50.0f, 36.0f, 0.6f, -1000.0f, -1000.0f, 1400.0f, 0.2f, 1.5f, 0.25f, 0.0f, 0.002f, 0.35f, 0.0f, 0.5f);
+    b = inst(mp, 2, 40.0f, -120.0f, 34.0f);
+    field(&b, 1, "BOUNCE", 40.0f, -120.0f, 260.0f, 0.33f, 0.6f);
+    SOUND(&b, 0, "FM", 40.0f, -120.0f, 48.0f, 3.5f, 2.0f, 0.5f, 0.02f, 0.002f, 2.5f, 0.0f, 3.0f);
+    b = inst(mp, 3, -60.0f, -230.0f, 34.0f);
+    SOUND(&b, 0, "DRONE", -60.0f, -230.0f, 48.0f, 350.0f, 5.0f, 8.0f, 0.6f);
+}
+
+/* A flock wheels over four soft bells, humanised, with an additive and a pad beneath, into chorus and shimmer */
+static void swarm(g8_master_patch *mp)
+{
+    inst_b b;
+    mp->seed = 4242u;
+    mp->tempo = 72.0f;
+    mp->root = 4;
+    mp->scale = SC_MIN_PENT;
+    master_field(mp, 0, "SHIMMER", 0.0f, 0.0f, 1400.0f, 0.8f, 0.45f);
+    master_field(mp, 1, "CHORUS", 0.0f, 40.0f, 600.0f, 0.3f, 0.6f);
+    b = inst(mp, 0, 0.0f, 40.0f, 48.0f);
+    field(&b, 1, "FLOCK", 0.0f, 40.0f, 420.0f, 0.5f, 0.6f);
+    field(&b, 2, "HUMANISE", 0.0f, 40.0f, 420.0f, 0.4f, 0.5f);
+    SOUND(&b, 0, "FM", -90.0f, 100.0f, 34.0f, 2.0f, 0.9f, 0.6f, 0.05f, 0.004f, 2.0f, 0.0f, 2.5f);
+    SOUND(&b, 1, "FM", 80.0f, 120.0f, 32.0f, 3.0f, 0.8f, 0.6f, 0.05f, 0.004f, 2.0f, 0.0f, 2.5f);
+    SOUND(&b, 2, "FM", -70.0f, -40.0f, 36.0f, 1.0f, 1.0f, 0.6f, 0.05f, 0.004f, 2.5f, 0.0f, 3.0f);
+    SOUND(&b, 3, "FM", 100.0f, -10.0f, 34.0f, 1.5f, 0.9f, 0.6f, 0.05f, 0.004f, 2.0f, 0.0f, 2.5f);
+    b = inst(mp, 1, -250.0f, -160.0f, 34.0f);
+    SOUND(&b, 0, "ADDITIVE", -250.0f, -160.0f, 48.0f, 8.0f, 1.6f, 0.4f, 0.7f);
+    b = inst(mp, 2, 260.0f, -140.0f, 32.0f);
+    SOUND(&b, 0, "PAD", 260.0f, -140.0f, 48.0f, 700.0f, 0.8f, 12.0f, -1000.0f, -1000.0f, 0.5f);
+}
+
+/* Balls drop through a board of four FM pegs, on the sixteenths; a sequencer walks a subtractive bass, a pad above */
+static void pegs(g8_master_patch *mp)
+{
+    inst_b b;
+    mp->seed = 777u;
+    mp->tempo = 100.0f;
+    mp->root = 5;
+    mp->scale = SC_LYDIAN;
+    master_field(mp, 0, "REVERB", 0.0f, 0.0f, 1400.0f, 0.65f, 0.45f);
+    master_field(mp, 1, "DELAY", -80.0f, 40.0f, 500.0f, 0.33f, 0.35f);
+    b = inst(mp, 0, -80.0f, 40.0f, 48.0f);
+    rect(&b, 1, "PLINKO", -80.0f, 40.0f, 300.0f, 340.0f, 0.25f, 0.67f);
+    SOUND(&b, 0, "FM", -140.0f, 130.0f, 34.0f, 3.5f, 1.5f, 0.3f, 0.0f, 0.002f, 1.2f, 0.0f, 1.5f);
+    SOUND(&b, 1, "FM", -20.0f, 90.0f, 34.0f, 2.0f, 1.5f, 0.3f, 0.0f, 0.002f, 1.2f, 0.0f, 1.5f);
+    SOUND(&b, 2, "FM", -120.0f, 10.0f, 36.0f, 1.0f, 1.8f, 0.3f, 0.0f, 0.002f, 1.0f, 0.0f, 1.2f);
+    SOUND(&b, 3, "FM", 0.0f, -40.0f, 36.0f, 4.0f, 1.2f, 0.3f, 0.0f, 0.002f, 1.0f, 0.0f, 1.2f);
+    b = inst(mp, 1, 220.0f, -150.0f, 38.0f);
+    field(&b, 1, "SEQUENCER", 220.0f, -150.0f, 220.0f, 0.5f, 1.0f);
+    SOUND(&b, 0, "SUB", 220.0f, -150.0f, 48.0f, 0.2f, 6.0f, -1000.0f, 600.0f, 0.25f, 2.0f, 0.3f, 0.1f, 0.004f, 0.4f, 0.3f, 0.4f);
+    b = inst(mp, 2, 250.0f, 150.0f, 28.0f);
+    SOUND(&b, 0, "PAD", 250.0f, 150.0f, 48.0f, 900.0f, 0.8f, 12.0f, -1000.0f, -1000.0f, 0.5f);
+}
+
+/* Change ringing on four FM bells, a drone under them and a tenor bell the ripples ring */
+static void belfry(g8_master_patch *mp)
+{
+    inst_b b;
+    mp->seed = 1066u;
+    mp->tempo = 76.0f;
+    mp->root = 2;
+    mp->scale = SC_MAJOR;
+    master_field(mp, 0, "REVERB", 0.0f, 0.0f, 1500.0f, 0.85f, 0.4f);
+    b = inst(mp, 0, 0.0f, 40.0f, 48.0f);
+    field(&b, 1, "BELLS", 0.0f, 40.0f, 360.0f, 0.67f, 0.5f);
+    SOUND(&b, 0, "FM", -90.0f, 120.0f, 34.0f, 3.5f, 2.0f, 0.6f, 0.03f, 0.002f, 3.5f, 0.0f, 4.0f);
+    SOUND(&b, 1, "FM", 80.0f, 90.0f, 34.0f, 3.5f, 2.0f, 0.6f, 0.03f, 0.002f, 3.5f, 0.0f, 4.0f);
+    SOUND(&b, 2, "FM", -60.0f, 10.0f, 36.0f, 3.5f, 2.0f, 0.6f, 0.03f, 0.002f, 3.5f, 0.0f, 4.0f);
+    SOUND(&b, 3, "FM", 70.0f, -40.0f, 36.0f, 3.5f, 2.0f, 0.6f, 0.03f, 0.002f, 3.5f, 0.0f, 4.0f);
+    b = inst(mp, 1, 0.0f, -210.0f, 36.0f);
+    SOUND(&b, 0, "DRONE", 0.0f, -210.0f, 48.0f, 300.0f, 6.0f, 8.0f, 0.6f);
+    b = inst(mp, 2, -300.0f, -60.0f, 30.0f);
+    SOUND(&b, 0, "FM", -300.0f, -60.0f, 48.0f, 1.4f, 2.5f, 0.8f, 0.03f, 0.002f, 4.0f, 0.0f, 5.0f);
+}
+
+/* A melody grown by an L-system and answered in canon; an automaton picks out three plucks, swung and accented */
+static void sprout(g8_master_patch *mp)
+{
+    inst_b b;
+    mp->seed = 1202u;
+    mp->tempo = 88.0f;
+    mp->root = 9;
+    mp->scale = SC_DORIAN;
+    master_field(mp, 0, "REVERB", 0.0f, 0.0f, 1400.0f, 0.6f, 0.5f);
+    master_field(mp, 1, "DELAY", -160.0f, 50.0f, 500.0f, 0.5f, 0.5f);
+    b = inst(mp, 0, -160.0f, 50.0f, 40.0f);
+    field(&b, 1, "L-SYSTEM", -160.0f, 50.0f, 300.0f, 0.0f, 0.5f);
+    field(&b, 2, "CANON", -160.0f, 50.0f, 300.0f, 0.4f, 0.83f);
+    SOUND(&b, 0, "SUB", -160.0f, 50.0f, 48.0f, 0.5f, 5.0f, 4.0f, 1400.0f, 0.2f, 1.2f, 0.3f, 0.2f, 0.005f, 0.3f, 0.0f, 0.3f);
+    b = inst(mp, 1, 170.0f, 40.0f, 48.0f);
+    rect(&b, 1, "AUTOMATON", 170.0f, 40.0f, 300.0f, 200.0f, 0.0f, 0.5f);
+    field(&b, 2, "ACCENT", 170.0f, 40.0f, 340.0f, 0.33f, 0.6f);
+    field(&b, 3, "SWING", 170.0f, 40.0f, 340.0f, 0.4f, 1.0f);
+    SOUND(&b, 0, "FM", 100.0f, 90.0f, 34.0f, 2.0f, 1.4f, 0.3f, 0.0f, 0.002f, 0.35f, 0.0f, 0.4f);
+    SOUND(&b, 1, "FM", 170.0f, 40.0f, 34.0f, 3.0f, 1.2f, 0.3f, 0.0f, 0.002f, 0.35f, 0.0f, 0.4f);
+    SOUND(&b, 2, "FM", 250.0f, 0.0f, 34.0f, 1.0f, 1.6f, 0.3f, 0.0f, 0.002f, 0.4f, 0.0f, 0.5f);
+    b = inst(mp, 2, 0.0f, -180.0f, 34.0f);
+    SOUND(&b, 0, "PAD", 0.0f, -180.0f, 48.0f, 800.0f, 0.8f, 12.0f, -1000.0f, -1000.0f, 0.4f);
+}
+
+/* A Turing machine's looping, slowly changing line on two FM voices, mirrored; slow chords on three soft
+ * subtractives, and a drone */
+static void signal(g8_master_patch *mp)
+{
+    inst_b b;
+    mp->seed = 5150u;
+    mp->tempo = 108.0f;
+    mp->root = 7;
+    mp->scale = SC_MINOR;
+    master_field(mp, 0, "REVERB", 0.0f, 0.0f, 1400.0f, 0.55f, 0.5f);
+    master_field(mp, 1, "DELAY", -150.0f, 60.0f, 600.0f, 0.33f, 0.5f);
+    b = inst(mp, 0, -150.0f, 60.0f, 44.0f);
+    field(&b, 1, "TURING", -150.0f, 60.0f, 300.0f, 0.43f, 0.15f);
+    field(&b, 2, "MIRROR", -150.0f, 60.0f, 300.0f, 0.5f, 0.5f);
+    SOUND(&b, 0, "FM", -190.0f, 90.0f, 40.0f, 1.0f, 1.6f, 0.5f, 0.0f, 0.002f, 0.4f, 0.0f, 0.5f);
+    SOUND(&b, 1, "FM", -110.0f, 30.0f, 36.0f, 2.0f, 1.2f, 0.5f, 0.0f, 0.002f, 0.4f, 0.0f, 0.5f);
+    b = inst(mp, 1, 160.0f, -40.0f, 34.0f);
+    field(&b, 1, "CHORDS", 160.0f, -40.0f, 280.0f, 0.33f, 0.5f);
+    SOUND(&b, 0, "SUB", 110.0f, -10.0f, 40.0f, 0.05f, 10.0f, 6.0f, 900.0f, 0.1f, 0.8f, 1.5f, 0.5f, 0.3f, 2.0f, 0.6f, 3.0f);
+    SOUND(&b, 1, "SUB", 160.0f, -60.0f, 40.0f, 0.05f, 10.0f, 6.0f, 900.0f, 0.1f, 0.8f, 1.5f, 0.5f, 0.3f, 2.0f, 0.6f, 3.0f);
+    SOUND(&b, 2, "SUB", 210.0f, -20.0f, 40.0f, 0.05f, 10.0f, 6.0f, 900.0f, 0.1f, 0.8f, 1.5f, 0.5f, 0.3f, 2.0f, 0.6f, 3.0f);
+    b = inst(mp, 2, 0.0f, -220.0f, 30.0f);
+    SOUND(&b, 0, "DRONE", 0.0f, -220.0f, 48.0f, 250.0f, 6.0f, 8.0f, 0.6f);
+}
+
 /* one FM instrument in the middle of the master, its map and its sound at its centre */
 static void init(g8_master_patch *mp)
 {
@@ -224,6 +429,30 @@ void g8_preset_load(g8_master_patch *mp, int i)
         break;
     case G8_PRESET_BELLS:
         bells(mp);
+        break;
+    case G8_PRESET_CELLS:
+        cells(mp);
+        break;
+    case G8_PRESET_BLOOM:
+        bloom(mp);
+        break;
+    case G8_PRESET_GEARS:
+        gears(mp);
+        break;
+    case G8_PRESET_SWARM:
+        swarm(mp);
+        break;
+    case G8_PRESET_PEGS:
+        pegs(mp);
+        break;
+    case G8_PRESET_BELFRY:
+        belfry(mp);
+        break;
+    case G8_PRESET_SPROUT:
+        sprout(mp);
+        break;
+    case G8_PRESET_SIGNAL:
+        signal(mp);
         break;
     case G8_PRESET_INIT:
         init(mp);

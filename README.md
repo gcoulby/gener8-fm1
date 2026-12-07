@@ -28,11 +28,14 @@ PRESETS steps through the presets and then the saved patches.
 | Kind | Types |
 | --- | --- |
 | Sounds | FM (two-operator bell), SUB (subtractive, stereo), DRONE, PAD, ADDITIVE (sustained, stereo) |
-| Generators | PULSE, ARP, DRIFT |
-| Transformers | PROB |
-| Map | XY |
+| Generators | PULSE, ARP, DRIFT, RAIN, STRUM, GRID (Life), PHASE, CHORDS, TURING, TOPO, PLINKO, WAVE, BOUNCE, POLY, SEQUENCER (16 steps you write), L-SYSTEM, BELLS (change ringing), AUTOMATON, PENDULUM, FLOCK |
+| Transformers | PROB, TRANSPOSE, QUANTISE, HARMONY, HUMANISE, HOLD, RATCHET, EVERY NTH, CANON, MIRROR, SWING, ACCENT, THROTTLE, SCATTER, SMOOTH, GLIDE, ECHO, RETROGRADE |
+| Maps | XY, RADIAL, SWEEP, TRI, SPIRAL, TONNETZ |
 | Effects | FILTER (on what is inside it), REVERB, SHIMMER, CHORUS, DELAY (sends, by how deep inside a sound is) |
-| Presets | CHOIR, AMBIENT, LOOPS, BELLS, INIT (whole canvases) |
+| Presets | CHOIR, AMBIENT, LOOPS, BELLS, CELLS, BLOOM, GEARS, SWARM, PEGS, BELFRY, SPROUT, SIGNAL, INIT (whole canvases) |
+
+Every Gener8 field is here except MIDI and CC, which need MIDI input. Grid, Turing, Plinko, Automaton, Pendulum and
+Flock draw what they are doing: the cells, the register, the balls, the rows, the arms and the boids.
 
 ## Controls
 
@@ -46,7 +49,7 @@ PRESETS steps through the presets and then the saved patches.
 | SAVE (tap) | Save the canvas: into the patch loaded, or from a preset into the first empty slot | The same |
 | SAVE (hold) + PRESETS | Pick the slot to save into (USER 1 to 16, empty or replacing), saved on letting go | The same |
 | HOME | Place: K1 x, K2 y, K3 size, K4 ripple reach (an instrument) or first value (a field). **+** adds an instrument | The same, for its fields and sounds. **+** adds a sound |
-| EDIT | A field's values, or an instrument's first sound's values, four at a time; EDIT again shows the next four. **+** adds an instrument | A field's or sound's values. **+** adds a sound |
+| EDIT | A field's values, or an instrument's first sound's values, four at a time; EDIT again shows the next four. A sequencer's steps follow its values, four a page: each a scale degree from the sound's own note, or below the lowest a rest. **+** adds an instrument | A field's or sound's values, and a sequencer's steps. **+** adds a sound |
 | ENV | An instrument's first sound's envelope | A sound's envelope |
 | ARP / SEQ | Master generators / transformers. **+** adds one | Its generators / transformers. **+** adds one |
 | SEL | K1 key, K2 scale, K3 tempo, K4 seed | K1 key, K2 scale, K3 lowest and K4 highest pitch of its map. **+** adds a map |

@@ -25,6 +25,9 @@ static void zero(void *p, uint32_t n)
         *b++ = 0;
 }
 
+/* whose the page's waiting notes and fields' state are in the work */
+static uint8_t owner_of(const g8_page *pg) { return (uint8_t)(pg->base + 1); }
+
 void g8_patch_clear(g8_patch *p)
 {
     int i;
@@ -56,6 +59,9 @@ void g8_field_init(g8_field *f, int type, uint8_t id, float x, float y)
         f->axis_min[k] = t->axis_min[k];
         f->axis_max[k] = t->axis_max[k];
     }
+    if (t->steps)   /* a sequencer has no axes: its steps take their place */
+        for (k = 0; k < G8_STEPS; k++)
+            g8_field_steps(f)[k] = t->steps[k];
     g8_motion_clear(&f->mot);
 }
 
@@ -110,6 +116,16 @@ float g8_pose_depth(const g8_pose *f, int shape, float px, float py)
     if (shape == G8_SHAPE_CIRCLE) {
         float r = f->w * 0.5f;
         return r > 0.0f ? 1.0f - g8_sqrt(dx * dx + dy * dy) / r : 0.0f;
+    } else if (shape == G8_SHAPE_TRI) {   /* three times the least of its barycentric weights: 1 at the centre */
+        float r = f->w * 0.5f, k, wa, wb, wc, m;
+        if (r <= 0.0f)
+            return 0.0f;
+        k = 2.0f / (3.0f * r);
+        wa = 1.0f / 3.0f + k * dy;
+        wb = 1.0f / 3.0f + k * (dx * 0.8660254f - dy * 0.5f);
+        wc = 1.0f - wa - wb;
+        m = wa < wb ? wa : wb;
+        return 3.0f * (m < wc ? m : wc);
     } else {
         float hw = f->w * 0.5f, hh = f->h * 0.5f;
         float ex = hw - (dx < 0.0f ? -dx : dx), ey = hh - (dy < 0.0f ? -dy : dy);
@@ -134,8 +150,9 @@ void g8_page_init(g8_page *pg, g8_patch *p, float sr, g8_pool *pool, int base, s
     pg->tick = 0;
     pg->tfrac = 0.0f;
     pg->running = 1;
-    pg->nev = 0;
     pg->on_note = 0;
+    g8_later_drop(work, owner_of(pg));
+    g8_state_drop(work, owner_of(pg), -1);
     for (i = 0; i < G8_RIPPLES; i++)
         pg->rip[i].live = 0;
     for (i = 0; i < G8_PAGE_SOUNDS; i++) {
@@ -167,7 +184,7 @@ void g8_page_silence(g8_page *pg)
     g8_pool_silence(pg->pool);
     for (i = 0; i < G8_RIPPLES; i++)
         pg->rip[i].live = 0;
-    pg->nev = 0;
+    g8_later_drop(pg->work, owner_of(pg));
     pg->nhit = 0;
     sus_stop(pg);
 }
@@ -200,7 +217,8 @@ void g8_page_stop(g8_page *pg)
         pg->rip[i].live = 0;
     for (i = 0; i < G8_PAGE_FIELDS; i++)
         pg->fstate_type[i] = -1;
-    pg->nev = 0;
+    g8_later_drop(pg->work, owner_of(pg));
+    g8_state_drop(pg->work, owner_of(pg), -1);
     pg->nhit = 0;
 }
 
@@ -216,7 +234,7 @@ void g8_page_idle(g8_page *pg, uint32_t n)
     }
     for (i = 0; i < G8_RIPPLES; i++)
         pg->rip[i].live = 0;
-    pg->nev = 0;
+    g8_later_drop(pg->work, owner_of(pg));
     pg->nhit = 0;
     pg->out = 0;
     sus_stop(pg);
@@ -256,22 +274,32 @@ float g8_page_ripple_radius(const g8_page *pg, uint32_t samples) { return (float
 
 static g8_event *event_new(g8_page *pg)
 {
-    return pg->nev < G8_EVENTS ? &pg->ev[pg->nev++] : 0;
+    struct g8_work *w = pg->work;
+    g8_event *e;
+    if (w->nev >= G8_EVENTS)
+        return 0;
+    e = &w->ev[w->nev++];
+    e->glide = 0.0f;
+    e->flags = 0;
+    e->owner = 0;
+    return e;
 }
 
 void g8_page_key_on(g8_page *pg, int sound, float note, float vel)
 {
-    g8_event *e;
-    if (sound < 0 || sound >= G8_PAGE_SOUNDS || pg->patch->sound[sound].type < 0 || !(e = event_new(pg)))
+    g8_event e;
+    if (sound < 0 || sound >= G8_PAGE_SOUNDS || pg->patch->sound[sound].type < 0)
         return;
-    e->tick = pg->tick;
-    e->tfrac = pg->tfrac;
-    e->dur = 0;
-    e->pitch = note;
-    e->vel = vel;
-    e->sound = (int8_t)sound;
-    e->chain = 0;
-    e->held = 1;
+    e.tick = pg->tick;
+    e.tfrac = pg->tfrac;
+    e.dur = 0;
+    e.pitch = note;
+    e.vel = vel;
+    e.glide = 0.0f;
+    e.sound = (int8_t)sound;
+    e.chain = 0;
+    e.flags = G8_EV_HELD;
+    g8_later_push(pg->work, &e, owner_of(pg), 1);
 }
 
 void g8_page_key_off(g8_page *pg, int sound, float note)
@@ -283,28 +311,33 @@ void g8_page_key_off(g8_page *pg, int sound, float note)
         g8_pool_off(pg->pool, g8_sound_types[t], pg->base + sound, note);
 }
 
-void g8_emit(const g8_field_ctx *c, int sound, uint32_t tick, int32_t degree, float vel, uint32_t dur_ticks)
+void g8_emit_f(const g8_field_ctx *c, int sound, uint32_t tick, float frac, int32_t degree, float vel,
+               float dur_ticks)
 {
     g8_page *pg = c->page;
     const g8_scale *sc;
     g8_event *e;
     float d;
     if (c->emit) {
-        c->emit(c, sound, tick, degree, vel, dur_ticks);
+        c->emit(c, sound, tick, frac, degree, vel, dur_ticks);
         return;
     }
     sc = &g8_scales[pg->patch->scale];
     if (!(e = event_new(pg)))
         return;
     e->tick = tick;
-    e->tfrac = 0.0f;
-    d = (float)dur_ticks / pg->tps;
+    e->tfrac = frac;
+    d = dur_ticks / pg->tps;
     e->dur = d < 1.0f ? 1u : (uint32_t)d;
     e->pitch = (float)g8_index_midi(pg->srt[sound].root_index + degree, pg->patch->root, sc);
-    e->vel = vel;
+    e->vel = vel > 1.0f ? 1.0f : vel;
     e->sound = (int8_t)sound;
     e->chain = 0;
-    e->held = 0;
+}
+
+void g8_emit(const g8_field_ctx *c, int sound, uint32_t tick, int32_t degree, float vel, uint32_t dur_ticks)
+{
+    g8_emit_f(c, sound, tick, 0.0f, degree, vel, (float)dur_ticks);
 }
 
 /* sample offset in this block of a moment in ticks */
@@ -368,19 +401,17 @@ static void place(g8_page *pg)
         for (j = 0; j < G8_PAGE_FIELDS; j++) {   /* maps, lowest layer first: a higher one overrides */
             const g8_field *f = &p->field[j];
             const g8_pose *fp = &pg->work->fpose[j];
-            float half[2], off[2];
-            if (f->type < 0 || g8_field_types[f->type]->role != G8_ROLE_MAP)
+            const g8_field_type *ft;
+            float loc[2 * G8_MAP_AXES];
+            if (f->type < 0 || (ft = g8_field_types[f->type])->role != G8_ROLE_MAP)
                 continue;
-            if (g8_pose_depth(fp, g8_field_types[f->type]->shape, sp->x, sp->y) < 0.0f)
+            if (!ft->locate(fp->w, fp->h, sp->x - fp->x, sp->y - fp->y, f->hnd, loc))
                 continue;
-            off[0] = sp->x - fp->x;
-            off[1] = sp->y - fp->y;
-            half[0] = fp->w * 0.5f;
-            half[1] = fp->h * 0.5f;
-            for (k = 0; k < 2; k++) {
-                float lo = f->axis_min[k], hi = f->axis_max[k];
-                float v = half[k] > 0.0f ? (lo + hi) * 0.5f + off[k] * (hi - lo) * 0.5f / half[k] : (lo + hi) * 0.5f;
-                switch (f->axis_to[k]) {
+            for (k = 0; k < ft->naxes; k++) {
+                float lo = k < 2 ? f->axis_min[k] : ft->axis_min[k], hi = k < 2 ? f->axis_max[k] : ft->axis_max[k];
+                float off = loc[2 * k], half = loc[2 * k + 1];
+                float v = half > 0.0f ? (lo + hi) * 0.5f + off * (hi - lo) * 0.5f / half : (lo + hi) * 0.5f;
+                switch (k < 2 ? f->axis_to[k] : ft->axis_to[k]) {
                 case G8_TO_PITCH:
                     rt->pitch = g8_clampf(v, G8_MIDI_MIN, G8_MIDI_MAX);
                     break;
@@ -412,6 +443,99 @@ static void place(g8_page *pg)
     }
 }
 
+/* what every field of the page sees */
+static void ctx_base(g8_page *pg, g8_field_ctx *c)
+{
+    g8_patch *p = pg->patch;
+    c->page = pg;
+    c->seed = p->seed;
+    c->t0 = pg->t0;
+    c->f0 = pg->f0;
+    c->len = pg->len;
+    c->tps = pg->tps;
+    c->key = p->root;
+    c->sc = &g8_scales[p->scale];
+    c->steps = 0;
+    c->big = 0;
+    c->emit = 0;
+    c->owner = 0;
+}
+
+static void ctx_field(g8_field_ctx *c, const g8_field *f, const g8_pose *fp, int32_t *state)
+{
+    c->id = f->id;
+    c->h = f->hnd;
+    c->steps = g8_field_steps_c(f);
+    c->w = fp->w;
+    c->hh = fp->h;
+    c->bw = f->w;
+    c->bh = f->h;
+    c->state = state;
+    c->big = 0;
+}
+
+int g8_chain(g8_field_ctx *c, const g8_field *fields, const g8_pose *poses, const int8_t *idx, const float *depth,
+             int nt, int32_t *state, int stride, const g8_event *e, g8_event *out, int cap)
+{
+    g8_event tmp[G8_CHAIN];
+    g8_event *cur = out, *nxt = tmp;
+    int j, k, n = 1;
+    if (cap > G8_CHAIN)
+        cap = G8_CHAIN;
+    out[0] = *e;
+    for (j = 0; j < nt; j++) {
+        const g8_field *f = &fields[idx[j]];
+        g8_out o;
+        if (f->type < 0)
+            continue;
+        ctx_field(c, f, &poses[idx[j]], state + idx[j] * stride);
+        o.e = nxt;
+        o.n = 0;
+        o.cap = cap;
+        for (k = 0; k < n; k++)
+            g8_field_types[f->type]->transform(c, &cur[k], depth[j], &o);
+        n = o.n;
+        nxt = cur;
+        cur = o.e;
+        if (!n)
+            return 0;
+    }
+    if (cur != out)
+        for (k = 0; k < n; k++)
+            out[k] = cur[k];
+    return n;
+}
+
+/* a sustained sound's pitch through the transformers it is inside that move it, and its chord on the result */
+static void sustained_pitch(g8_page *pg, int i)
+{
+    g8_patch *p = pg->patch;
+    const g8_scale *sc = &g8_scales[p->scale];
+    g8_sound_rt *rt = &pg->srt[i];
+    g8_field_ctx c;
+    float pitch = rt->mod.pitch;
+    int32_t base;
+    int j, moved = 0;
+    ctx_base(pg, &c);
+    for (j = 0; j < rt->ntrans; j++) {
+        const g8_field *f = &p->field[rt->trans[j]];
+        const g8_field_type *t = g8_field_types[f->type];
+        if (!t->transform_pitch)
+            continue;
+        ctx_field(&c, f, &pg->work->fpose[rt->trans[j]], pg->fstate[rt->trans[j]]);
+        pitch = t->transform_pitch(&c, pitch, rt->tdepth[j]);
+        moved = 1;
+    }
+    if (!moved)
+        return;
+    base = g8_index_midi(g8_nearest_index(pitch, p->root, sc), p->root, sc);
+    rt->mod.pitch = pitch;
+    rt->mod.chord[0] = 0.0f;
+    rt->mod.chord[1] = (float)(snap((float)base + 7.0f, p->root, sc) - base);
+    rt->mod.chord[2] = (float)(snap((float)base + 14.0f, p->root, sc) - base);
+    rt->mod.chord[3] = (float)(snap((float)base + 15.5f, p->root, sc) - base);
+}
+
 /* membership, the generators, and the fx: inserts and sends */
 static void generate(g8_page *pg)
 {
@@ -432,16 +556,17 @@ static void generate(g8_page *pg)
         const g8_pose *fp = &pg->work->fpose[j];
         const g8_field_type *t;
         int nm = 0;
+        if (pg->fstate_type[j] != f->type) {   /* a new field, or none: its state starts again */
+            for (i = 0; i < G8_PAGE_SOUNDS; i++)
+                pg->fstate[j][i] = 0;
+            g8_state_drop(pg->work, owner_of(pg), j);
+            pg->fstate_type[j] = f->type;
+        }
         if (f->type < 0)
             continue;
         t = g8_field_types[f->type];
         if (t->role == G8_ROLE_MAP)
             continue;
-        if (pg->fstate_type[j] != f->type) {   /* a new field: its state starts again */
-            for (i = 0; i < G8_PAGE_SOUNDS; i++)
-                pg->fstate[j][i] = 0;
-            pg->fstate_type[j] = f->type;
-        }
         if (t->bus && pg->work)                 /* a bus takes its values from its fields, in layer order */
             t->bus_set(f->hnd, pg->work->bp[t->bus - 1], pg->work->have[t->bus - 1]);
         for (i = 0; i < G8_PAGE_SOUNDS; i++) {
@@ -458,6 +583,10 @@ static void generate(g8_page *pg)
                 m[nm].sound = (int8_t)i;
                 m[nm].depth = depth;
                 m[nm].angle = a < 0.0f ? a + 1.0f : a;
+                m[nm].lx = sp->x - fp->x;
+                m[nm].ly = sp->y - fp->y;
+                m[nm].r = sp->w * 0.5f;
+                m[nm].root = rt->root_index;
                 nm++;
                 break;
             }
@@ -478,22 +607,20 @@ static void generate(g8_page *pg)
                 break;
             }
         }
-        if (t->role == G8_ROLE_GENERATOR && nm) {
+        if (t->role == G8_ROLE_GENERATOR && nm && pg->running) {
             g8_field_ctx c;
-            c.page = pg;
-            c.seed = p->seed;
-            c.id = f->id;
-            c.h = f->hnd;
-            c.t0 = pg->t0;
-            c.f0 = pg->f0;
-            c.len = pg->len;
-            c.state = pg->fstate[j];
-            c.emit = 0;
-            c.owner = 0;
-            if (pg->running)
-                t->schedule(&c, m, nm);
+            int fresh = 0;
+            ctx_base(pg, &c);
+            ctx_field(&c, f, fp, pg->fstate[j]);
+            if (t->state && !(c.big = g8_state_get(pg->work, owner_of(pg), (uint8_t)j, t->state, &fresh)))
+                continue;                       /* no room for its state: it rests */
+            t->schedule(&c, m, nm);
         }
     }
+    for (i = 0; i < G8_PAGE_SOUNDS; i++)
+        if (p->sound[i].type >= 0 && pg->srt[i].ntrans &&
+            (g8_sound_types[p->sound[i].type]->flags & G8_SOUND_SUSTAINED))
+            sustained_pitch(pg, i);
 }
 
 static void ripple_arrivals(g8_page *pg, uint32_t n)
@@ -537,7 +664,6 @@ static void ripple_arrivals(g8_page *pg, uint32_t n)
             e->vel = vel;
             e->sound = (int8_t)j;
             e->chain = (uint8_t)(r->chain + 1u);
-            e->held = 0;
         }
     }
 }
@@ -562,54 +688,63 @@ static void hits(g8_page *pg)
             e->vel = h->vel;
             e->sound = (int8_t)j;
             e->chain = h->chain;
-            e->held = 0;
         }
     }
     pg->nhit = 0;
 }
 
-/* transformers drop or change each new note, then the notes are put in time order */
+/* transformers change, add or drop each new note; what lands beyond this block waits in the work's queue; then the
+ * notes are put in time order */
 static void transform_and_sort(g8_page *pg, uint32_t n)
 {
     g8_patch *p = pg->patch;
-    int i, j, kept = 0;
-    for (i = 0; i < pg->nev; i++) {
-        g8_event e = pg->ev[i];
+    struct g8_work *w = pg->work;
+    g8_event out[G8_CHAIN];
+    g8_field_ctx c;
+    int i, j, k, nin = w->nev, kept = 0;
+    ctx_base(pg, &c);
+    for (i = 0; i < nin; i++) {
+        g8_event e = w->ev[i];
         g8_sound_rt *rt = &pg->srt[e.sound];
-        int keep = 1;
-        for (j = 0; j < rt->ntrans && keep && !e.held; j++) {
-            const g8_field *f = &p->field[rt->trans[j]];
-            g8_field_ctx c;
-            if (f->type < 0)
-                continue;
-            c.page = pg;
-            c.seed = p->seed;
-            c.id = f->id;
-            c.h = f->hnd;
-            c.t0 = pg->t0;
-            c.f0 = pg->f0;
-            c.len = pg->len;
-            c.state = pg->fstate[rt->trans[j]];
-            c.emit = 0;
-            c.owner = 0;
-            keep = g8_field_types[f->type]->transform(&c, &e, rt->tdepth[j]);
+        int no, placed = 0;
+        w->ev[i].sound = -1;
+        if (!rt->ntrans || (e.flags & (G8_EV_HELD | G8_EV_DONE))) {
+            out[0] = e;
+            no = 1;
+        } else {
+            no = g8_chain(&c, p->field, w->fpose, rt->trans, rt->tdepth, rt->ntrans, &pg->fstate[0][0],
+                          G8_PAGE_SOUNDS, &e, out, G8_CHAIN);
         }
-        if (!keep)
+        for (k = 0; k < no; k++) {
+            g8_event *o = &out[k];
+            o->flags |= G8_EV_DONE;
+            if ((float)(int32_t)(o->tick - pg->t0) + o->tfrac - pg->f0 >= pg->len)
+                g8_later_push(w, o, owner_of(pg), 0);
+            else if (!placed) {
+                w->ev[i] = *o;
+                placed = 1;
+            } else if (w->nev < G8_EVENTS) {
+                w->ev[w->nev++] = *o;
+            }
+        }
+    }
+    for (i = 0; i < w->nev; i++) {
+        if (w->ev[i].sound < 0)
             continue;
-        pg->ev[kept] = e;
-        pg->ev_off[kept] = (uint16_t)tick_offset(pg, e.tick, e.tfrac, n);
+        w->ev[kept] = w->ev[i];
+        w->ev_off[kept] = (uint16_t)tick_offset(pg, w->ev[i].tick, w->ev[i].tfrac, n);
         kept++;
     }
-    pg->nev = kept;
+    w->nev = kept;
     for (i = 1; i < kept; i++) {   /* stable: notes at one moment keep the order they were made in */
-        g8_event e = pg->ev[i];
-        uint16_t o = pg->ev_off[i];
-        for (j = i; j > 0 && pg->ev_off[j - 1] > o; j--) {
-            pg->ev[j] = pg->ev[j - 1];
-            pg->ev_off[j] = pg->ev_off[j - 1];
+        g8_event e = w->ev[i];
+        uint16_t o = w->ev_off[i];
+        for (j = i; j > 0 && w->ev_off[j - 1] > o; j--) {
+            w->ev[j] = w->ev[j - 1];
+            w->ev_off[j] = w->ev_off[j - 1];
         }
-        pg->ev[j] = e;
-        pg->ev_off[j] = o;
+        w->ev[j] = e;
+        w->ev_off[j] = o;
     }
 }
 
@@ -642,7 +777,14 @@ static void start(g8_page *pg, const g8_event *e, uint32_t pos)
     }
     v = g8_pool_pick(pg->pool);
     g8_pool_start(pg->pool, v, t, pg->srt[e->sound].coef, pg->sr, pg->base + e->sound, e->pitch, e->vel);
-    if (!e->held) {
+    if (e->glide > 0.0f && t->retune && pg->srt[e->sound].last_note > 0.0f) {   /* in from its last note */
+        float len = e->glide / pg->tps;
+        v->gl_from = pg->srt[e->sound].last_note;
+        v->gl_len = v->gl_left = len < 1.0f ? 1u : (uint32_t)len;
+        t->retune(v, v->gl_from, pg->sr);
+    }
+    pg->srt[e->sound].last_note = e->pitch;
+    if (!(e->flags & G8_EV_HELD)) {
         v->timed = 1;
         v->off_at = at + (e->dur ? e->dur : 1u);
     }
@@ -673,6 +815,14 @@ static void voices(g8_page *pg, uint32_t a, uint32_t b, uint8_t *active)
             continue;
         }
         t = g8_sound_types[s->type];
+        if (v->gl_len && t->retune) {   /* gliding: the pitch at the middle of this stretch */
+            uint32_t d = b - a < v->gl_left ? b - a : v->gl_left;
+            float k = ((float)v->gl_left - 0.5f * (float)d) / (float)v->gl_len;
+            t->retune(v, v->gl_left ? v->note + (v->gl_from - v->note) * k : v->note, pg->sr);
+            if (!v->gl_left)
+                v->gl_len = 0;
+            v->gl_left -= d;
+        }
         t->render(v, pg->srt[o].coef, w->sb[o][0] + a, (t->flags & G8_SOUND_STEREO) ? w->sb[o][1] + a : 0, b - a);
         active[o] = 1;
     }
@@ -834,6 +984,7 @@ void g8_page_mix(g8_page *pg, float *l, float *r, uint32_t n)
     pg->len = (float)n * pg->tps;
 
     pg->out = 0;
+    w->nev = g8_later_take(w, owner_of(pg), pg->t0, pg->f0, pg->len, w->ev, G8_EVENTS);
     poses(pg);
     place(pg);
     generate(pg);
@@ -862,10 +1013,10 @@ void g8_page_mix(g8_page *pg, float *l, float *r, uint32_t n)
                     v->stage = 0;   /* its sound is gone, or is sustained now */
             }
         }
-        while (ei < pg->nev && pg->ev_off[ei] <= pos)
-            start(pg, &pg->ev[ei++], pos);
-        if (ei < pg->nev)
-            next = pg->ev_off[ei];
+        while (ei < w->nev && w->ev_off[ei] <= pos)
+            start(pg, &w->ev[ei++], pos);
+        if (ei < w->nev)
+            next = w->ev_off[ei];
         for (i = 0; i < pg->pool->cap; i++) {
             const g8_voice *v = &pg->pool->v[i];
             int32_t d = (int32_t)(v->off_at - pg->s0);
@@ -877,7 +1028,7 @@ void g8_page_mix(g8_page *pg, float *l, float *r, uint32_t n)
         voices(pg, pos, next, active);
         pos = next;
     }
-    pg->nev = 0;
+    w->nev = 0;
     sustained(pg, n, active);
     finish(pg, l, r, n, active);
     pg->sample += n;

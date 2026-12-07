@@ -27,8 +27,7 @@ static void bus_set(const float *h, float *bp, uint8_t *have)
 }
 
 const g8_field_type g8_field_chorus = {
-    "CHORUS", G8_ROLE_FX, G8_SHAPE_CIRCLE, 340.0f, 340.0f,
-    2, {{"RATE", 0.35f, rate_text}, {"DEPTH", 0.5f, depth_text}},
-    {0, 0}, {0, 0}, {0, 0},
-    0, 0, 0, 0, G8_BUS_CHORUS + 1, bus_set,
+    .name = "CHORUS", .role = G8_ROLE_FX, .shape = G8_SHAPE_CIRCLE, .w = 340.0f, .h = 340.0f,
+    .nhandles = 2, .handle = {{"RATE", 0.35f, rate_text}, {"DEPTH", 0.5f, depth_text}},
+    .bus = G8_BUS_CHORUS + 1, .bus_set = bus_set,
 };

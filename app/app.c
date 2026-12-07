@@ -18,6 +18,7 @@
 
 #include "field.h"
 #include "fields/pulse.h"
+#include "fields/visuals.h"
 #include "fx.h"
 #include "g8math.h"
 #include "master.h"
@@ -92,7 +93,9 @@ enum { V_MASTER, V_INST };
 /* ------------------------------------------------------------- settings --- */
 /* The settings: the controls, which patch is loaded, and which of the saved patches there are. The canvas itself is
  * saved as a patch (below), never here. Another magic loads the defaults. */
-#define SET_MAGIC 0x47384D36u            /* "G8M6" */
+#define SET_MAGIC 0x47384D37u            /* "G8M7" */
+#define SET_MAGIC_M6 0x47384D36u         /* "G8M6": the same, from when there were five presets, INIT the last */
+#define M6_PRESETS 5
 #define NUSER APP_USER_PATCHES
 typedef struct {
     uint32_t magic;
@@ -663,21 +666,22 @@ static void load_text(uint32_t tenths, char *b)
 /* ----------------------------------------------------------- the knobs --- */
 /* what each of K1..K4 turns on the knob page shown, for the selected object */
 enum { K_NONE, K_X, K_Y, K_SIZE, K_REACH, K_HANDLE, K_PARAM, K_ROOT, K_SCALE, K_PLO, K_PHI, K_TEMPO, K_SEED,
-       K_MTYPE, K_MBEATS, K_MSIZE, K_MSHAPE, K_BREATHE, K_BBEATS };
+       K_MTYPE, K_MBEATS, K_MSIZE, K_MSHAPE, K_BREATHE, K_BBEATS, K_STEP };
 
 /* cycle lengths in beats that motion steps through */
 static const uint8_t BEATS[] = {1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128};
 #define NBEATS ((int)sizeof BEATS)
 
-/* EDIT's pages of four: a sound's values before its envelope, or a field's handles */
+/* EDIT's pages of four: a sound's values before its envelope, or a field's handles, then a sequencer's steps */
 static int edit_pages(int o)
 {
     const g8_sound *s = snd(o);
+    const g8_field_type *t = ftype(o);
     if (s && s->type >= 0) {
         int n = g8_sound_types[s->type]->env;
         return n > 4 ? (n + 3) / 4 : 1;
     }
-    return 1;
+    return t && t->steps ? 1 + G8_STEPS / 4 : 1;
 }
 
 typedef struct {
@@ -710,6 +714,8 @@ static knob knob_of(int k)
             int i = set.mode == M_ENV ? st->env + k : (set.epage % edit_pages(o)) * 4 + k;
             if (i < (set.mode == M_ENV ? st->nparams : st->env))
                 n.what = K_PARAM, n.idx = (uint8_t)i;
+        } else if (set.mode == M_EDIT && t->steps && set.epage % edit_pages(o)) {
+            n.what = K_STEP, n.idx = (uint8_t)((set.epage % edit_pages(o) - 1) * 4 + k);
         } else if (k < t->nhandles) {
             n.what = K_HANDLE, n.idx = (uint8_t)k;
         }
@@ -757,7 +763,10 @@ static void knob_label(knob n, char *b)
     static const char *const SIZE_L[G8_NMOTIONS] = {"", "RADIUS", "AMOUNT", "REACH", "LENGTH", "SIZE"};
     static const char *const SHAPE_L[G8_NMOTIONS] = {"", "PHASE", "", "ANGLE", "SWING", "RATIO"};
     b[0] = 0;
-    if (n.what == K_HANDLE)
+    if (n.what == K_STEP) {
+        text_cat(b, "STEP ");
+        uint_cat(b, n.idx + 1u);
+    } else if (n.what == K_HANDLE)
         text_cat(b, ftype(SEL)->handle[n.idx].label);
     else if (n.what == K_PARAM)
         text_cat(b, g8_sound_types[snd(SEL)->type]->params[n.idx].label);
@@ -830,6 +839,17 @@ static float knob_value(knob n, char *b)
         const g8_sound *s = snd(o);
         param_text(&g8_sound_types[s->type]->params[n.idx], s->u[n.idx], b);
         return s->u[n.idx];
+    }
+    case K_STEP: {   /* a scale degree from the sound's own note, or a rest */
+        int v = g8_field_steps(fld(o))[n.idx];
+        if (v < -G8_STEP_RANGE || v > G8_STEP_RANGE) {
+            text_cat(b, "REST");
+            return 0.0f;
+        }
+        if (v > 0)
+            text_cat(b, "+");
+        int_text(v, b + (v > 0));
+        return (float)(v + G8_STEP_RANGE + 1) / (float)(2 * G8_STEP_RANGE + 1);
     }
     case K_ROOT:
         text_cat(b, g8_note_names[mp.root]);
@@ -926,6 +946,14 @@ static void knob_turn(knob n, int32_t d)
     case K_PARAM:
         snd(o)->u[n.idx] = g8_clampf(snd(o)->u[n.idx] + 0.01f * fd, 0.0f, 1.0f);
         break;
+    case K_STEP: {   /* a rest below the lowest degree */
+        int8_t *st = &g8_field_steps(fld(o))[n.idx];
+        int32_t v = *st < -G8_STEP_RANGE || *st > G8_STEP_RANGE ? -G8_STEP_RANGE - 1 : *st;
+        v += d;
+        v = v < -G8_STEP_RANGE - 1 ? -G8_STEP_RANGE - 1 : v > G8_STEP_RANGE ? G8_STEP_RANGE : v;
+        *st = (int8_t)(v < -G8_STEP_RANGE ? G8_REST : v);
+        break;
+    }
     case K_ROOT:
         mp.root = (uint8_t)(((int32_t)mp.root + d % 12 + 12) % 12);
         break;
@@ -1124,7 +1152,7 @@ static int settings_ok(void)
     int i;
     if (set.magic != SET_MAGIC || set.octave < -2 || set.octave > 2 || set.mode >= NMODES || set.view > V_INST ||
         set.msel >= MOBJ || set.sel >= IOBJ || set.inst >= G8_INSTRUMENTS || set.key_sound >= G8_PAGE_SOUNDS ||
-        set.epage > 2 || set.zoom > 2 || set.preset >= G8_NPRESETS + NUSER)
+        set.epage > G8_STEPS / 4 || set.zoom > 2 || set.preset >= G8_NPRESETS + NUSER)
         return 0;
     for (i = 0; i < NUSER; i++)
         if (set.user_len[i] > sizeof mp)
@@ -1135,7 +1163,15 @@ static int settings_ok(void)
 /* boot: the settings, then the canvas they were left on: a saved patch, or a preset (the first if that fails) */
 static void settings_load(void)
 {
-    if (plat_store_load(OBJ_SETTINGS, &set, sizeof set) != (int)sizeof set || !settings_ok())
+    int got = plat_store_load(OBJ_SETTINGS, &set, sizeof set) == (int)sizeof set;
+    if (got && set.magic == SET_MAGIC_M6) {   /* the presets added since go before INIT: INIT and the saved move up */
+        set.magic = SET_MAGIC;
+        if (set.preset >= M6_PRESETS)
+            set.preset = (uint8_t)(set.preset - M6_PRESETS + G8_NPRESETS);
+        else if (set.preset == M6_PRESETS - 1)
+            set.preset = G8_PRESET_INIT;
+    }
+    if (!got || !settings_ok())
         settings_defaults();
     if (set.preset >= G8_NPRESETS) {
         if (user_read(set.preset - G8_NPRESETS) == 0)
@@ -1894,11 +1930,105 @@ static void draw_path(int o)
     disc(sx(hx), sy(hy), 1, mix(C_BG, obj_colour(o), 160u));   /* its home */
 }
 
+/* a field's own state (a flock's birds), as the engine left it, or 0: the slot is the field's place in its view */
+static const void *field_state(int i)
+{
+    return g8_state_find(&work, MV ? (uint8_t)G8_OWNER_MASTER : (uint8_t)(CUR.base + 1), (uint8_t)i);
+}
+
+/* the steps of a Turing machine's register round the rim, the ones lit */
+static void draw_turing(const g8_field *f, const void *st, int32_t cx, int32_t cy, int32_t r, uint16_t c)
+{
+    uint32_t reg;
+    int n = g8_turing_reg(st, f->hnd, &reg), j;
+    for (j = 0; j < n && r >= 6; j++) {
+        float a = (float)j / (float)n;
+        int32_t px = cx + (int32_t)(g8_sin_turns(a) * (float)(r - 4)), py = cy - (int32_t)(g8_cos_turns(a) * (float)(r - 4));
+        if ((reg >> j) & 1u)
+            disc(px, py, 1, c);
+        else
+            cv_pset(px, py, mix(C_BG, c, 90u));
+    }
+}
+
+/* cells across a field's rectangle, a row each, a bit a column, row 0 at the top */
+static void draw_cells(int cols, int rows, const uint16_t *r16, const uint32_t *r32, int32_t x0, int32_t y0,
+                       int32_t pw, int32_t ph, uint16_t c)
+{
+    int row, col;
+    if (cols <= 0 || rows <= 0)
+        return;
+    for (row = 0; row < rows; row++)
+        for (col = 0; col < cols; col++) {
+            uint32_t bits = r16 ? r16[row] : r32[row];
+            int32_t ax = x0 + pw * col / cols, bx = x0 + pw * (col + 1) / cols;
+            int32_t ay = y0 + ph * row / rows, by = y0 + ph * (row + 1) / rows;
+            if ((bits >> col) & 1u)
+                cv_rect(ax + 1, ay + 1, bx - ax - 1 > 0 ? bx - ax - 1 : 1, by - ay - 1 > 0 ? by - ay - 1 : 1, c);
+        }
+}
+
+/* what a generator that simulates or unfolds shows of itself, if it has started */
+static void draw_life(int i, const g8_field_type *ft, float x, float y, float w, float h, uint16_t c)
+{
+    const g8_field *f = fld(i);
+    const void *st = field_state(i);
+    int32_t pw = (int32_t)(w * vs), ph = (int32_t)(h * vs), r = pw / 2;
+    uint16_t dim = mix(C_BG, c, 120u);
+    if (!st)
+        return;
+    if (ft == &g8_field_turing) {
+        draw_turing(f, st, sx(x), sy(y), r, c);
+    } else if (ft == &g8_field_grid) {
+        int cols;
+        const uint16_t *rows;
+        int n = g8_grid_cells(st, &cols, &rows);
+        draw_cells(cols, n, rows, 0, sx(x) - pw / 2, sy(y) - ph / 2, pw, ph, dim);
+    } else if (ft == &g8_field_automaton) {
+        int cols;
+        const uint32_t *rows;
+        int n = g8_automaton_rows(st, &cols, &rows);
+        draw_cells(cols, n, 0, rows, sx(x) - pw / 2, sy(y) - ph / 2, pw, ph, dim);
+    } else if (ft == &g8_field_pendulum) {
+        float a1, a2, l = (float)r * 0.45f;
+        if (g8_pendulum_arms(st, &a1, &a2)) {   /* angles from straight down, y down on the screen */
+            int32_t x1 = sx(x) + (int32_t)(g8_sin_turns(a1 / G8_TAU) * l), y1 = sy(y) + (int32_t)(g8_cos_turns(a1 / G8_TAU) * l);
+            int32_t x2 = x1 + (int32_t)(g8_sin_turns(a2 / G8_TAU) * l), y2 = y1 + (int32_t)(g8_cos_turns(a2 / G8_TAU) * l);
+            cv_line(sx(x), sy(y), x1, y1, dim);
+            cv_line(x1, y1, x2, y2, dim);
+            disc(x1, y1, 1, c);
+            disc(x2, y2, 2, c);
+        }
+    } else if (ft == &g8_field_flock) {
+        const float *bx, *by;
+        int n = g8_flock_boids(st, f->hnd, &bx, &by), j;
+        for (j = 0; j < n; j++)
+            disc(sx(x + bx[j] * w * 0.5f), sy(y + by[j] * w * 0.5f), 1, c);
+    } else if (ft == &g8_field_plinko) {
+        float xy[24];
+        int n = g8_plinko_balls(st, xy, 12), j;
+        int32_t br = (int32_t)(4.0f * vs + 0.5f);
+        for (j = 0; j < n; j++)
+            disc(sx(x + xy[2 * j]), sy(y + xy[2 * j + 1]), br < 1 ? 1 : br, c);
+    }
+}
+
+/* a triangle's outline, apex up, its corners on a circle r across from its centre */
+static void tri_outline(int32_t cx, int32_t cy, int32_t r, uint16_t c)
+{
+    int32_t dx = (int32_t)((float)r * 0.8660254f), dy = r / 2;
+    cv_line(cx, cy - r, cx + dx, cy + dy, c);
+    cv_line(cx + dx, cy + dy, cx - dx, cy + dy, c);
+    cv_line(cx - dx, cy + dy, cx, cy - r, c);
+}
+
+extern const g8_field_type g8_field_probability;
+
 /* a short name in the middle of a field that has no picture of its own */
 static const char *field_tag(const g8_field_type *t)
 {
     static char b[4];
-    if (t->role == G8_ROLE_TRANSFORMER)
+    if (t == &g8_field_probability)
         return "%";
     b[0] = t->name[0];
     b[1] = t->name[1];
@@ -1926,6 +2056,12 @@ static void draw_fields(int n, int editing)
         if (ft->shape == G8_SHAPE_RECT) {
             int32_t pw = (int32_t)(w * vs), ph = (int32_t)(h * vs);
             frame(sx(x) - pw / 2, sy(y) - ph / 2, pw, ph, sel || set.mode == M_MAP ? c : mix(C_BG, c, 70u));
+            draw_life(i, ft, x, y, w, h, c);
+        } else if (ft->shape == G8_SHAPE_TRI) {
+            int32_t r = (int32_t)(w * 0.5f * vs);
+            tri_outline(sx(x), sy(y), r, sel ? c : mix(C_BG, c, 140u));
+            if (sel)
+                tri_outline(sx(x), sy(y), r - 1, c);
         } else {
             int32_t r = (int32_t)(w * 0.5f * vs);
             /* a bus's field is often bigger than the canvas: fainter, so it tints without hiding */
@@ -1935,6 +2071,8 @@ static void draw_fields(int n, int editing)
                 ring(sx(x), sy(y), r - 1, c);
             if (ft->schedule == g8_field_pulse.schedule)
                 draw_pulse(f, sx(x), sy(y), r, c, step);
+            else if (ft == &g8_field_turing || ft == &g8_field_pendulum || ft == &g8_field_flock)
+                draw_life(i, ft, x, y, w, h, c);
             else if (r < 120 && r > 8)
                 cv_text(sx(x) - text_w(&FONT_XS, field_tag(ft)) / 2, sy(y) - 5, &FONT_XS, field_tag(ft),
                         mix(C_BG, c, 200u));
@@ -2283,7 +2421,8 @@ void app_frame(void)
  * root, scale, hN (selected field's handle N x1000), uN (selected sound's parameter N x1000), type (the selected
  * slot's type, -1 empty), mtype (its motion), msize, preset, epage, zoom, peak (the output's peak since the last
  * look, x1000), audible (1: that peak is above 0.01), fields, sounds (in the view shown: on the master, sounds
- * counts instruments), saved (the saved patches there are), save_to (the slot SAVE writes to) */
+ * counts instruments), saved (the saved patches there are), save_to (the slot SAVE writes to), stepN (the selected
+ * field's step N, from 0; a rest is -128) */
 int app_expect(const char *what, int *got)
 {
     int i, o = SEL;
@@ -2339,6 +2478,12 @@ int app_expect(const char *what, int *got)
         for (i = 0; i < NOBJ; i++)
             if ((what[0] == 'f') == is_field(i))
                 *got += obj_exists(i);
+    } else if (!strncmp(what, "step", 4)) {
+        const g8_field_type *t = ftype(o);
+        int k = atoi(what + 4);
+        if (!t || !t->steps || k < 0 || k >= G8_STEPS)
+            return 0;
+        *got = g8_field_steps_c(fld(o))[k];
     } else if (!strcmp(what, "sel"))
         *got = o;
     else if (!strcmp(what, "octave"))

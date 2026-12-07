@@ -52,6 +52,9 @@ typedef struct {
     uint8_t stage;
     uint8_t gate;      /* still held */
     uint8_t timed;     /* closes at off_at; otherwise at a note-off */
+    float gl_from;     /* a glide: the note it slides in from, over gl_len samples, gl_left of them still to go */
+    uint32_t gl_left, gl_len;
+    const void *kind;  /* the sound type its state belongs to */
     float s[G8_VOICE_STATE];
 } g8_voice;
 
@@ -86,6 +89,8 @@ typedef struct {
     void (*sus_init)(g8_sus *v);
     void (*sus_accent)(g8_sus *v, float vel);
     void (*sus_render)(g8_sus *v, const float *coef, const g8_mod *m, float *l, float *r, uint32_t n);
+    /* event types that can glide: the voice sounds at note from now on (v->note stays the note it was given), or 0 */
+    void (*retune)(g8_voice *v, float note, float sr);
 } g8_sound_type;
 
 extern const g8_sound_type *const g8_sound_types[];

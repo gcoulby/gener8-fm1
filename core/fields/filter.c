@@ -29,8 +29,7 @@ static void insert(const float *h, float depth, float *st, float *l, float *r, u
 }
 
 const g8_field_type g8_field_filter = {
-    "FILTER", G8_ROLE_FX, G8_SHAPE_CIRCLE, 280.0f, 280.0f,
-    2, {{"CUTOFF", 0.3f, cutoff_text}, {"RES", 0.4f, 0}},
-    {0, 0}, {0, 0}, {0, 0},
-    0, 0, 0, insert, 0, 0,
+    .name = "FILTER", .role = G8_ROLE_FX, .shape = G8_SHAPE_CIRCLE, .w = 280.0f, .h = 280.0f,
+    .nhandles = 2, .handle = {{"CUTOFF", 0.3f, cutoff_text}, {"RES", 0.4f, 0}},
+    .insert = insert,
 };

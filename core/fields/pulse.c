@@ -64,8 +64,7 @@ static void schedule(const g8_field_ctx *c, const g8_member *m, int nm)
 }
 
 const g8_field_type g8_field_pulse = {
-    "PULSE", G8_ROLE_GENERATOR, G8_SHAPE_CIRCLE, 320.0f, 320.0f,
-    2, {{"HITS", 0.3125f, hits_text}, {"LENGTH", 1.0f, length_text}},
-    {0, 0}, {0, 0}, {0, 0},
-    schedule, 0, step, 0, 0, 0,
+    .name = "PULSE", .role = G8_ROLE_GENERATOR, .shape = G8_SHAPE_CIRCLE, .w = 320.0f, .h = 320.0f,
+    .nhandles = 2, .handle = {{"HITS", 0.3125f, hits_text}, {"LENGTH", 1.0f, length_text}},
+    .schedule = schedule,
 };

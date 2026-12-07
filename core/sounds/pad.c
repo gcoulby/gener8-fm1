@@ -113,5 +113,5 @@ static void render(g8_sus *v, const float *c, const g8_mod *m, float *l, float *
 }
 
 const g8_sound_type g8_sound_pad = {
-    "PAD", G8_SOUND_STEREO | G8_SOUND_SUSTAINED, NP, P_ATTACK, PARAMS, coefs, 0, 0, 0, init, accent, render,
+    "PAD", G8_SOUND_STEREO | G8_SOUND_SUSTAINED, NP, P_ATTACK, PARAMS, coefs, 0, 0, 0, init, accent, render, 0,
 };

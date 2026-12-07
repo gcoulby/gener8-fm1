@@ -44,3 +44,14 @@ void g8_text_cat(char *b, const char *s)
         *b++ = *s++;
     *b = 0;
 }
+
+void g8_text_int(int32_t v, char *b)
+{
+    if (v < 0) {
+        *b++ = '-';
+        v = -v;
+    } else if (v > 0) {
+        *b++ = '+';
+    }
+    g8_text_uint((uint32_t)v, b);
+}

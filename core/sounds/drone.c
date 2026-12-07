@@ -97,5 +97,5 @@ static void render(g8_sus *v, const float *c, const g8_mod *m, float *l, float *
 }
 
 const g8_sound_type g8_sound_drone = {
-    "DRONE", G8_SOUND_STEREO | G8_SOUND_SUSTAINED, NP, NP, PARAMS, coefs, 0, 0, 0, init, accent, render,
+    "DRONE", G8_SOUND_STEREO | G8_SOUND_SUSTAINED, NP, NP, PARAMS, coefs, 0, 0, 0, init, accent, render, 0,
 };

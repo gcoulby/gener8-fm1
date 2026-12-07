@@ -3,8 +3,9 @@
 # On the master: fields 0..7, instruments 8..23. Inside an instrument: fields 0..5, sounds 6..9.
 # The first canvas is Choir: master fields SHIMMER, FILTER, CHORUS; instruments ADDITIVE, PAD, PAD, DRONE.
 # Knob pages: 0 PLACE, 1 EDIT, 2 ENV, 3 GEN, 4 TRANS, 5 MAP + KEY, 6 MOTION, 7 BREATHE, 8 FX.
-# Canvases PRESETS steps through: 0 CHOIR, 1 AMBIENT, 2 LOOPS, 3 BELLS, 4 INIT, then the saved patches, 5 = USER 1.
-# Field types: 0 PULSE, 1 PROBABILITY, 2 XY, 3 ARP, 4 DRIFT, 5 FILTER, 6 REVERB, ... Voices: 0 FM, 1 SUB, 2 DRONE, 3 PAD.
+# Canvases PRESETS steps through: 0 CHOIR, 1 AMBIENT, 2 LOOPS, 3 BELLS, 4 CELLS, 5 BLOOM, 6 GEARS, 7 SWARM, 8 PEGS,
+# 9 BELFRY, 10 SPROUT, 11 SIGNAL, 12 INIT, then the saved patches, 13 = USER 1.
+# Field types: 0 PULSE, 1 PROBABILITY, 2 XY, 3 ARP, 4 DRIFT, 5 FILTER, 6 REVERB, ... 21 SEQUENCER, ... Voices: 0 FM, 1 SUB, 2 DRONE, 3 PAD.
 wait 600
 shot boot.png
 expect view 0
@@ -181,6 +182,42 @@ expect view 1
 turn ALGO -1
 wait 50
 expect inst 4
+# a sequencer's steps: GLO held and ALGORITHM turn the pulse into a sequencer, fourteen generators on; EDIT shows its
+# handles, then its sixteen steps four at a time; a step turned below the lowest degree is a rest
+tap ARP
+wait 30
+expect sel 2
+expect type 0
+press GLO
+turn ALGO 14
+wait 100
+release GLO
+wait 30
+expect type 21
+tap EDIT
+wait 30
+expect sel 2
+expect epage 0
+tap EDIT
+wait 30
+expect epage 1
+expect step0 0
+expect step1 2
+turn K2 1
+wait 50
+expect step1 3
+turn K1 -8
+wait 50
+expect step0 -128
+turn K1 1
+wait 50
+expect step0 -7
+turn K1 7
+wait 50
+expect step0 0
+wait 3000
+expect audible 1
+shot sequencer.png
 # GLO again: back out, the instrument selected
 tap GLO
 wait 30
@@ -204,7 +241,7 @@ expect fields 4
 tap SAVE
 wait 200
 expect saved 1
-expect preset 5
+expect preset 13
 expect dirty 0
 # a change, then SAVE held and PRESETS turned: into USER 2 instead
 tap SEL
@@ -223,12 +260,12 @@ expect save_to 1
 release SAVE
 wait 200
 expect saved 2
-expect preset 6
+expect preset 14
 expect dirty 0
 # INIT: the blank canvas a patch starts from, one FM instrument, silent until played
 turn PRESET -2
 wait 300
-expect preset 4
+expect preset 12
 expect tempo 100
 expect fields 0
 expect sounds 1
@@ -245,7 +282,7 @@ shot init.png
 # USER 2 again, from the flash: its tempo, fields and instruments
 turn PRESET 2
 wait 300
-expect preset 6
+expect preset 14
 expect tempo 60
 expect fields 4
 expect sounds 5
@@ -255,7 +292,7 @@ shot user2.png
 # saved, the canvas survives a restart
 reboot
 wait 600
-expect preset 6
+expect preset 14
 expect saved 2
 expect tempo 60
 expect fields 4
@@ -271,7 +308,7 @@ wait 50
 expect dirty 1
 turn PRESET 1
 wait 300
-expect preset 6
+expect preset 14
 turn PRESET 1
 wait 300
 expect preset 0
@@ -299,10 +336,67 @@ expect preset 3
 expect tempo 72
 wait 3000
 shot bells.png
+# the presets that show off the fields that play by rules, each sounding on its own
+turn PRESET 1
+wait 300
+expect preset 4
+expect tempo 84
+wait 4000
+expect audible 1
+shot cells.png
+turn PRESET 1
+wait 300
+expect preset 5
+expect tempo 66
+wait 4000
+expect audible 1
+shot bloom.png
+turn PRESET 1
+wait 300
+expect preset 6
+expect tempo 96
+wait 4000
+expect audible 1
+shot gears.png
+turn PRESET 1
+wait 300
+expect preset 7
+expect tempo 72
+wait 4000
+expect audible 1
+shot swarm.png
+turn PRESET 1
+wait 300
+expect preset 8
+expect tempo 100
+wait 4000
+expect audible 1
+shot pegs.png
+turn PRESET 1
+wait 300
+expect preset 9
+expect tempo 76
+wait 4000
+expect audible 1
+shot belfry.png
+turn PRESET 1
+wait 300
+expect preset 10
+expect tempo 88
+wait 4000
+expect audible 1
+shot sprout.png
+turn PRESET 1
+wait 300
+expect preset 11
+expect tempo 108
+wait 4000
+expect audible 1
+shot signal.png
 # REC is kept for recording: it changes nothing
 tap REC
 wait 30
-expect preset 3
+expect preset 11
 expect dirty 0
 # PLAY stops it: the sustained sounds fade out, and only the reverb's tail is left
 tap PLAY

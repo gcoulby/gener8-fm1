@@ -7,16 +7,14 @@
 #include "field.h"
 #include "rand.h"
 
-static int transform(const g8_field_ctx *c, g8_event *e, float depth)
+static void transform(const g8_field_ctx *c, const g8_event *e, float depth, g8_out *o)
 {
-    float p = depth * c->h[0];
-    uint32_t q = e->tick * 4u + (uint32_t)(e->tfrac * 4.0f);   /* quarter ticks */
-    return g8_rand01(c->seed, c->id, g8_hash32((uint32_t)e->sound + 1u), q + e->chain) >= p;
+    if (g8_rand01(c->seed, c->id, g8_sound_stream(e->sound), g8_event_moment(e)) >= depth * c->h[0])
+        g8_out_push(o, e);
 }
 
 const g8_field_type g8_field_probability = {
-    "PROB", G8_ROLE_TRANSFORMER, G8_SHAPE_CIRCLE, 240.0f, 240.0f,
-    1, {{"THINNING", 0.7f, 0}},
-    {0, 0}, {0, 0}, {0, 0},
-    0, transform, 0, 0, 0, 0,
+    .name = "PROB", .role = G8_ROLE_TRANSFORMER, .shape = G8_SHAPE_CIRCLE, .w = 240.0f, .h = 240.0f,
+    .nhandles = 1, .handle = {{"THINNING", 0.7f, 0}},
+    .transform = transform,
 };

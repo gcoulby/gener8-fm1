@@ -224,6 +224,57 @@ static void test_fm(void)
     record("fm/soft-sustain/one", h1);
 }
 
+/* A voice one type of sound is playing, stolen by another: the new type starts its own state afresh, so what the
+ * voice held before (here, garbage) cannot be heard */
+static void steal_types_coefs(const g8_sound_type *t, float *coef)
+{
+    float v[G8_MAX_PARAMS];
+    int i;
+    for (i = 0; i < t->nparams; i++)
+        v[i] = g8_param_value(&t->params[i], t->params[i].u_default);
+    t->coefs(v, SR, coef);
+}
+
+static void test_steal_types(void)
+{
+    static g8_pool pl;
+    const g8_sound_type *fm = g8_sound_types[g8_sound_type_find("FM")], *sub = g8_sound_types[g8_sound_type_find("SUB")];
+    float cf[G8_SOUND_COEFS], cs[G8_SOUND_COEFS], l[BLOCK], r[BLOCK], pk = 0.0f;
+    uint32_t h[2];
+    int pass, k, b;
+    printf("steal across types\n");
+    steal_types_coefs(fm, cf);
+    steal_types_coefs(sub, cs);
+    for (pass = 0; pass < 2; pass++) {
+        g8_voice *v;
+        g8_pool_init(&pl, 1);
+        for (k = 0; k < G8_VOICE_STATE; k++)
+            pl.v[0].s[k] = pass ? 1000.0f : 0.0f;
+        pl.v[0].kind = pass ? (const void *)sub : 0;   /* as if a SUB had played it before */
+        v = g8_pool_pick(&pl);
+        g8_pool_start(&pl, v, fm, cf, SR, 0, 60.0f, 1.0f);
+        memset(l, 0, sizeof l);
+        fm->render(v, cf, l, r, BLOCK);
+        v = g8_pool_pick(&pl);   /* the only voice, still sounding: stolen */
+        g8_pool_start(&pl, v, sub, cs, SR, 1, 64.0f, 1.0f);
+        h[pass] = 0x811c9dc5u;
+        for (b = 0; b < 8; b++) {
+            memset(l, 0, sizeof l);
+            memset(r, 0, sizeof r);
+            sub->render(v, cs, l, r, BLOCK);
+            for (k = 0; k < (int)BLOCK; k++)
+                if (!(fabsf(l[k]) <= 1.0f))
+                    pk = 2.0f;
+                else if (fabsf(l[k]) > pk)
+                    pk = fabsf(l[k]);
+            h[pass] ^= hash_floats(l, BLOCK);
+            h[pass] *= 0x01000193u;
+        }
+    }
+    check(h[0] == h[1], "a SUB stealing an FM's voice sounds the same whatever the voice held before");
+    check(pk > 0.01f && pk <= 1.0f, "and sounds, within full scale");
+}
+
 /* ------------------------------------------------------------------ page --- */
 
 typedef struct {
@@ -827,6 +878,252 @@ static int compare_golden(const char *path, int update)
     return bad;
 }
 
+/* ---------------------------------------------------------------- fields --- */
+
+typedef struct {
+    int n, per_sound[G8_PAGE_SOUNDS];
+    float lo, hi, sum;   /* pitches */
+    uint32_t hash;
+} pitch_log;
+
+static void log_pitch(void *ctx, int sound, uint32_t sample, float pitch, float vel, int chain)
+{
+    pitch_log *g = ctx;
+    if (!g->n || pitch < g->lo)
+        g->lo = pitch;
+    if (!g->n || pitch > g->hi)
+        g->hi = pitch;
+    g->n++;
+    g->per_sound[sound]++;
+    g->sum += pitch;
+    hash_u32(&g->hash, sample);
+    hash_u32(&g->hash, (uint32_t)sound);
+    hash_u32(&g->hash, (uint32_t)(int32_t)(pitch * 100.0f));
+    hash_u32(&g->hash, (uint32_t)(vel * 1000.0f + 0.5f));
+    hash_u32(&g->hash, (uint32_t)chain);
+}
+
+/* Renders the patch for `seconds`, logging its notes' pitches; returns the audio's peak (2: NaN or beyond full scale),
+ * and the longest glide a voice was given */
+static float render_pitches(float seconds, pitch_log *g, uint32_t *glide)
+{
+    size_t total = (size_t)(seconds * SR), done = 0;
+    float l[BLOCK], r[BLOCK], pk = 0.0f;
+    memset(g, 0, sizeof *g);
+    g->hash = 0x811c9dc5u;
+    page_start();
+    page.on_note = log_pitch;
+    page.on_note_ctx = g;
+    if (glide)
+        *glide = 0;
+    while (done < total) {
+        uint32_t k;
+        int i;
+        g8_page_render(&page, l, r, BLOCK);
+        for (k = 0; k < BLOCK; k++) {
+            float a = fabsf(l[k]) > fabsf(r[k]) ? fabsf(l[k]) : fabsf(r[k]);
+            if (!(a <= 1.0f))
+                pk = 2.0f;
+            else if (a > pk)
+                pk = a;
+        }
+        for (i = 0; glide && i < pool.cap; i++)
+            if (pool.v[i].gl_len > *glide)
+                *glide = pool.v[i].gl_len;
+        done += BLOCK;
+    }
+    return pk;
+}
+
+/* a page with its map, one field of type t at the centre, and four short sounds inside it (FM and SUB) */
+static g8_field *field_page(int t)
+{
+    static const float SHORT_FM[8] = {-1, -1, -1, -1, 0.0f, 0.15f, -1, 0.1f};
+    const g8_field_type *ft = g8_field_types[t];
+    int fm = g8_sound_type_find("FM"), sub = g8_sound_type_find("SUB"), i;
+    g8_field *f;
+    g8_patch_clear(&patch);
+    patch.tempo = 100.0f;
+    patch.scale = 0;
+    patch.root = 0;
+    g8_patch_field(&patch, 0, g8_field_type_find("XY"), 1, 0.0f, 0.0f);
+    f = g8_patch_field(&patch, 1, t, 2, 0.0f, 0.0f);
+    for (i = 0; i < G8_PAGE_SOUNDS; i++) {
+        float x, y;
+        if (!strcmp(ft->name, "PLINKO")) {   /* pegs down the middle of the board, in the balls' way */
+            x = (float)(i % 2 ? 16 : -12);
+            y = 60.0f - 50.0f * (float)i;
+        } else if (ft->shape == G8_SHAPE_RECT) {
+            x = (i % 2 ? 0.25f : -0.3f) * ft->w;
+            y = (i < 2 ? 0.25f : -0.2f) * ft->h;
+        } else {
+            float a = 0.1f + 0.25f * (float)i;
+            x = 0.35f * ft->w * 0.5f * g8_sin_turns(a);
+            y = 0.35f * ft->w * 0.5f * g8_cos_turns(a);
+        }
+        if (i % 2)
+            g8_patch_sound(&patch, i, sub, (uint8_t)(101 + i), x, y, 0);
+        else
+            g8_patch_sound(&patch, i, fm, (uint8_t)(101 + i), x, y, SHORT_FM);
+        patch.sound[i].size = 24.0f;
+        patch.sound[i].reach = 0.0f;   /* no ripples: only the field plays them */
+    }
+    return f;
+}
+
+static void test_fields(void)
+{
+    char what[96];
+    pitch_log g, g2, base;
+    int t, i, mbase, pulse = g8_field_type_find("PULSE");
+    printf("fields\n");
+    check(g8_nfield_types == 49, "49 field types");
+
+    /* every generator plays the sounds inside it, the same every time, within full scale */
+    printf("  generators, notes in 20 s:");
+    for (t = 0; t < g8_nfield_types; t++) {
+        float pk, pk2;
+        if (g8_field_types[t]->role != G8_ROLE_GENERATOR)
+            continue;
+        field_page(t);
+        pk = render_pitches(20.0f, &g, 0);
+        pk2 = render_pitches(20.0f, &g2, 0);
+        printf(" %s %d", g8_field_types[t]->name, g.n);
+        snprintf(what, sizeof what, "%s plays, the same twice, within full scale", g8_field_types[t]->name);
+        check(g.n > 0 && g.hash == g2.hash && pk == pk2 && pk > 0.0f && pk <= 1.0f, what);
+    }
+    printf("\n");
+
+    /* the sequencer plays the steps it keeps: one note a loop each, with all but one step a rest */
+    {
+        int seq = g8_field_type_find("SEQUENCER");
+        g8_field *f = field_page(seq);
+        for (i = 0; i < G8_STEPS; i++)
+            g8_field_steps(f)[i] = i == 3 ? 2 : G8_REST;
+        render_pitches(60.0f / 100.0f * 8.0f * 8.0f, &g, 0);   /* 8 loops of 16 8ths */
+        check(g.n == 8 * G8_PAGE_SOUNDS, "sequencer: one written step, a note a loop on each sound");
+    }
+
+    /* each transformer, over two sounds on a pulse, against the pulse alone */
+    field_page(pulse);
+    render_pitches(20.0f, &base, 0);
+    printf("  transformers, notes in 20 s (the pulse alone %d):", base.n);
+    for (t = 0; t < g8_nfield_types; t++) {
+        const g8_field_type *ft = g8_field_types[t];
+        const char *nm = ft->name;
+        uint32_t glide;
+        float pk;
+        int ok;
+        if (ft->role != G8_ROLE_TRANSFORMER)
+            continue;
+        field_page(pulse);
+        g8_patch_field(&patch, 2, t, 3, 0.0f, 0.0f);
+        patch.field[2].w = patch.field[2].h = 1000.0f;
+        if (!strcmp(nm, "THROTTLE"))   /* a note a bar: the pulse plays five */
+            patch.field[2].hnd[0] = 0.0f, patch.field[2].hnd[1] = 1.0f;
+        pk = render_pitches(20.0f, &g, &glide);
+        render_pitches(20.0f, &g2, 0);
+        printf(" %s %d", nm, g.n);
+        ok = g.hash == g2.hash && pk > 0.0f && pk <= 1.0f && g.n > 0;
+        if (!strcmp(nm, "HARMONY") || !strcmp(nm, "ECHO") || !strcmp(nm, "CANON") || !strcmp(nm, "RATCHET"))
+            ok = ok && g.n > base.n * 3 / 2;
+        else if (!strcmp(nm, "PROB") || !strcmp(nm, "EVERY NTH") || !strcmp(nm, "THROTTLE"))
+            ok = ok && g.n < base.n * 3 / 4;
+        else if (!strcmp(nm, "TRANSPOSE"))
+            ok = ok && g.n == base.n && g.sum == base.sum + 6.0f * (float)base.n;   /* +6 as made */
+        else if (!strcmp(nm, "GLIDE"))
+            ok = ok && g.n == base.n && glide > 0;
+        else if (strcmp(nm, "RETROGRADE"))   /* the rest move, voice or loosen notes: as many as came in */
+            ok = ok && g.n == base.n;
+        snprintf(what, sizeof what, "%s: as it should, the same twice, within full scale", nm);
+        check(ok, what);
+    }
+    printf("\n");
+
+    /* a sustained sound's pitch follows a transformer that moves it */
+    {
+        int drone = g8_sound_type_find("DRONE");
+        float before;
+        field_page(pulse);
+        g8_patch_sound(&patch, 0, drone, 101, 0.0f, 100.0f, 0);
+        render_pitches(1.0f, &g, 0);
+        before = page.srt[0].mod.pitch;
+        g8_patch_field(&patch, 2, g8_field_type_find("TRANSPOSE"), 3, 0.0f, 100.0f);
+        render_pitches(1.0f, &g, 0);
+        check(page.srt[0].mod.pitch == before + 6.0f, "transpose moves a drone up, as it moves notes");
+    }
+
+    /* each map places the sounds inside it: different pitches for different places, all playable */
+    for (t = 0; t < g8_nfield_types; t++) {
+        const g8_field_type *ft = g8_field_types[t];
+        float lo = 1e9f, hi = -1e9f, pk;
+        if (ft->role != G8_ROLE_MAP)
+            continue;
+        field_page(t);
+        g8_patch_field(&patch, 2, pulse, 3, 0.0f, 0.0f);
+        patch.field[2].w = patch.field[2].h = 1000.0f;
+        pk = render_pitches(10.0f, &g, 0);
+        for (i = 0; i < G8_PAGE_SOUNDS; i++) {
+            lo = page.srt[i].pitch < lo ? page.srt[i].pitch : lo;
+            hi = page.srt[i].pitch > hi ? page.srt[i].pitch : hi;
+        }
+        snprintf(what, sizeof what, "%s places its sounds (pitches %.0f to %.0f), within full scale", ft->name, lo, hi);
+        check(g.n > 0 && pk > 0.0f && pk <= 1.0f && g.lo >= 24.0f && g.hi <= 96.0f &&
+                  (ft->axis_to[0] != G8_TO_PITCH || hi > lo),
+              what);
+    }
+
+    /* every generator and transformer on the master plays the instruments inside it; the transformers whichever
+     * slot they are in, before or after the generator's */
+    printf("  on the master, notes in 12 s:");
+    for (t = 0, mbase = 0; t < g8_nfield_types; t++) {
+        const g8_field_type *ft = g8_field_types[t];
+        const char *nm = ft->name;
+        master_log mg, mg2;
+        float pk;
+        int ok;
+        if (ft->role != G8_ROLE_GENERATOR && ft->role != G8_ROLE_TRANSFORMER)
+            continue;
+        g8_master_clear(&mpatch);
+        mpatch.tempo = 100.0f;
+        for (i = 0; i < 3; i++)
+            fm_inst(i, -60.0f + 60.0f * (float)i, i == 1 ? 40.0f : -30.0f)->sound[0].size = 24.0f;
+        for (i = 0; i < G8_INSTRUMENTS; i++)
+            mpatch.place[i].reach = 0.0f;
+        if (ft->role == G8_ROLE_TRANSFORMER) {
+            g8_master_field(&mpatch, 0, pulse, 0.0f, 0.0f);
+            mpatch.field[0].w = mpatch.field[0].h = 600.0f;
+        }
+        g8_master_field(&mpatch, 1, t, 0.0f, 0.0f);
+        if (ft->role == G8_ROLE_TRANSFORMER)
+            mpatch.field[1].w = mpatch.field[1].h = 600.0f;
+        render_master(12.0f, &mg, &pk, 0, 1, 0.0f, 0);
+        render_master(12.0f, &mg2, 0, 0, 1, 0.0f, 0);
+        printf(" %s %d", nm, mg.n);
+        if (t == pulse)
+            mbase = mg.n;
+        ok = mg.n > 0 && mg.hash == mg2.hash && pk > 0.0f && pk <= 1.0f;
+        if (!strcmp(nm, "HARMONY") || !strcmp(nm, "ECHO") || !strcmp(nm, "CANON") || !strcmp(nm, "RATCHET"))
+            ok = ok && mg.n > mbase * 3 / 2;
+        else if (!strcmp(nm, "PROB") || !strcmp(nm, "EVERY NTH"))
+            ok = ok && mg.n < mbase * 3 / 4;
+        snprintf(what, sizeof what, "%s on the master plays its instruments, the same twice", nm);
+        check(ok, what);
+    }
+    printf("\n");
+
+    /* fields' own state comes from the work's arena: full, a field rests, and nothing else breaks */
+    {
+        int flock = g8_field_type_find("FLOCK");
+        float pk;
+        field_page(flock);
+        for (i = 2; i < G8_PAGE_FIELDS; i++)
+            g8_patch_field(&patch, i, flock, (uint8_t)(1 + i), 0.0f, 0.0f);
+        pk = render_pitches(10.0f, &g, 0);
+        check(g.n > 0 && pk <= 1.0f, "five flocks on one page: those with room play");
+    }
+}
+
 int main(int argc, char **argv)
 {
     const char *golden = argc > 1 ? argv[1] : "tests/golden.txt";
@@ -834,10 +1131,12 @@ int main(int argc, char **argv)
     g8_math_init();
     test_math();
     test_fm();
+    test_steal_types();
     test_page();
     test_engine();
     test_master();
     test_presets();
+    test_fields();
     failures += compare_golden(golden, update);
     printf(failures ? "core: %d FAILED\n" : "core: all passed\n", failures);
     return failures != 0;

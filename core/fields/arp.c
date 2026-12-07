@@ -51,8 +51,7 @@ static void schedule(const g8_field_ctx *c, const g8_member *m, int nm)
 }
 
 const g8_field_type g8_field_arp = {
-    "ARP", G8_ROLE_GENERATOR, G8_SHAPE_CIRCLE, 340.0f, 340.0f,
-    2, {{"RATE", 0.4f, rate_text}, {"SPAN", 0.4f, span_text}},
-    {0, 0}, {0, 0}, {0, 0},
-    schedule, 0, step, 0, 0, 0,
+    .name = "ARP", .role = G8_ROLE_GENERATOR, .shape = G8_SHAPE_CIRCLE, .w = 340.0f, .h = 340.0f,
+    .nhandles = 2, .handle = {{"RATE", 0.4f, rate_text}, {"SPAN", 0.4f, span_text}},
+    .schedule = schedule,
 };

@@ -112,6 +112,7 @@ void g8_master_silence(g8_master *m)
         g8_page_silence(&m->page[i]);
     for (i = 0; i < G8_MASTER_RIPPLES; i++)
         m->rip[i].live = 0;
+    g8_later_drop(m->work, G8_OWNER_MASTER);
     g8_fx_silence(m->work);
 }
 
@@ -121,6 +122,7 @@ void g8_master_stop_field(g8_master *m, int j)
     if (j < 0 || j >= G8_MASTER_FIELDS)
         return;
     m->fstate_type[j] = -1;
+    g8_state_drop(m->work, G8_OWNER_MASTER, j);
     for (i = 0; i < G8_INSTRUMENTS; i++)
         zero(m->ins_state[i][j], sizeof m->ins_state[i][j]);
 }
@@ -136,6 +138,7 @@ void g8_master_stop(g8_master *m)
         g8_master_stop_field(m, i);
     for (i = 0; i < G8_MASTER_RIPPLES; i++)
         m->rip[i].live = 0;
+    g8_later_drop(m->work, G8_OWNER_MASTER);
 }
 
 /* -------------------------------------------------------------- the block --- */
@@ -166,54 +169,123 @@ static void poses(g8_master *m)
     }
 }
 
-/* the master plays instrument i at tick + tfrac: through the master transformers it is inside, then into its page */
+/* what every master field sees */
+static void ctx_base(g8_master *m, g8_field_ctx *c)
+{
+    g8_master_patch *mp = m->mp;
+    c->page = 0;
+    c->seed = mp->seed;
+    c->t0 = m->t0;
+    c->f0 = m->f0;
+    c->len = m->len;
+    c->tps = m->tps;
+    c->key = mp->root;
+    c->sc = &g8_scales[mp->scale];
+    c->steps = 0;
+    c->big = 0;
+    c->emit = 0;
+    c->owner = 0;
+}
+
+/* The master's notes are degrees, an instrument playing every sound that many scale steps above its own note; its
+ * transformers see each as a note on middle C's place in the key, so a pitch they move is a degree moved */
+static int32_t base_index(const g8_master *m)
+{
+    return g8_nearest_index((float)G8_Y0_MIDI, m->mp->root, &g8_scales[m->mp->scale]);
+}
+
+static int32_t degree_of(const g8_master *m, float pitch)
+{
+    return g8_nearest_index(pitch, m->mp->root, &g8_scales[m->mp->scale]) - base_index(m);
+}
+
+static void hit_now(g8_master *m, const g8_event *e)
+{
+    m->hits[e->sound]++;
+    g8_page_hit(&m->page[e->sound], e->tick, e->tfrac, degree_of(m, e->pitch), e->vel, e->dur, e->chain,
+                (e->flags & G8_EV_RIPPLE) != 0);
+}
+
+/* the master plays instrument i at tick + tfrac: through the master transformers it is inside, then into its page;
+ * what lands beyond this block waits in the work's queue */
 static void hit(g8_master *m, int i, uint32_t tick, float tfrac, int32_t degree, float vel, uint32_t dur, int chain,
                 int ripple)
 {
     g8_master_patch *mp = m->mp;
     g8_inst_rt *rt = &m->irt[i];
-    g8_event e;
-    int j;
+    g8_event e, out[G8_CHAIN];
+    g8_field_ctx c;
+    int k, n = 1;
     e.tick = tick;
     e.tfrac = tfrac;
     e.dur = dur;
-    e.pitch = 0.0f;
+    e.pitch = (float)g8_index_midi(base_index(m) + degree, mp->root, &g8_scales[mp->scale]);
     e.vel = vel;
+    e.glide = 0.0f;
     e.sound = (int8_t)i;
     e.chain = (uint8_t)chain;
-    e.held = 0;
-    e.rsv = 0;
-    for (j = 0; j < rt->ntrans; j++) {
-        const g8_field *f = &mp->field[rt->trans[j]];
-        g8_field_ctx c;
-        if (f->type < 0)
-            continue;
-        c.page = 0;
-        c.seed = mp->seed;
-        c.id = f->id;
-        c.h = f->hnd;
-        c.t0 = m->t0;
-        c.f0 = m->f0;
-        c.len = m->len;
-        c.state = m->fstate[rt->trans[j]];
-        c.emit = 0;
-        c.owner = 0;
-        if (!g8_field_types[f->type]->transform(&c, &e, rt->tdepth[j]))
-            return;
+    e.flags = (uint8_t)(ripple ? G8_EV_RIPPLE : 0u);
+    e.owner = 0;
+    if (rt->ntrans) {
+        ctx_base(m, &c);
+        n = g8_chain(&c, mp->field, m->fpose, rt->trans, rt->tdepth, rt->ntrans, &m->fstate[0][0], G8_INSTRUMENTS,
+                     &e, out, G8_CHAIN);
+    } else {
+        out[0] = e;
     }
-    m->hits[i]++;
-    g8_page_hit(&m->page[i], e.tick, e.tfrac, degree, e.vel, e.dur, chain, ripple);
+    for (k = 0; k < n; k++) {
+        out[k].flags |= G8_EV_DONE;
+        if ((float)(int32_t)(out[k].tick - m->t0) + out[k].tfrac - m->f0 >= m->len)
+            g8_later_push(m->work, &out[k], G8_OWNER_MASTER, 0);
+        else
+            hit_now(m, &out[k]);
+    }
 }
 
 /* a master generator's note: a hit on the instrument inside it */
-static void emit(const g8_field_ctx *c, int i, uint32_t tick, int32_t degree, float vel, uint32_t dur_ticks)
+static void emit(const g8_field_ctx *c, int i, uint32_t tick, float frac, int32_t degree, float vel, float dur_ticks)
 {
     g8_master *m = (g8_master *)c->owner;
-    float d = (float)dur_ticks / m->tps;
-    hit(m, i, tick, 0.0f, degree, vel, d < 1.0f ? 1u : (uint32_t)d, 0, 0);
+    float d = dur_ticks / m->tps;
+    hit(m, i, tick, frac, degree, vel > 1.0f ? 1.0f : vel, d < 1.0f ? 1u : (uint32_t)d, 0, 0);
 }
 
-/* membership in the master fields; the generators; the buses' values (before any page's, so the master's win) */
+/* the master's notes that waited for this block */
+static void due(g8_master *m)
+{
+    g8_event e[G8_HITS * 2];
+    int k, n = g8_later_take(m->work, G8_OWNER_MASTER, m->t0, m->f0, m->len, e, G8_HITS * 2);
+    for (k = 0; k < n; k++)
+        if (g8_inst_live(m->mp, e[k].sound))
+            hit_now(m, &e[k]);
+}
+
+/* the instruments inside master generator j */
+static int members(g8_master *m, int j, g8_member *mem)
+{
+    const g8_pose *fp = &m->fpose[j];
+    const g8_field_type *t = g8_field_types[m->mp->field[j].type];
+    int i, nm = 0;
+    for (i = 0; i < G8_INSTRUMENTS; i++) {
+        const g8_pose *ip = &m->ipose[i];
+        float depth, a;
+        if (!g8_inst_live(m->mp, i) || (depth = g8_pose_depth(fp, t->shape, ip->x, ip->y)) <= 0.0f)
+            continue;
+        a = g8_atan2_turns(ip->x - fp->x, ip->y - fp->y);
+        mem[nm].sound = (int8_t)i;
+        mem[nm].depth = depth;
+        mem[nm].angle = a < 0.0f ? a + 1.0f : a;
+        mem[nm].lx = ip->x - fp->x;
+        mem[nm].ly = ip->y - fp->y;
+        mem[nm].r = ip->w * 0.5f;
+        mem[nm].root = base_index(m);
+        nm++;
+    }
+    return nm;
+}
+
+/* membership in the master fields and the buses' values (before any page's, so the master's win); then the
+ * generators, once every instrument knows the transformers it is inside */
 static void generate(g8_master *m)
 {
     g8_master_patch *mp = m->mp;
@@ -231,17 +303,17 @@ static void generate(g8_master *m)
         const g8_field *f = &mp->field[j];
         const g8_pose *fp = &m->fpose[j];
         const g8_field_type *t;
-        int nm = 0;
+        if (m->fstate_type[j] != f->type) {   /* a new field, or none: its state starts again */
+            for (i = 0; i < G8_INSTRUMENTS; i++)
+                m->fstate[j][i] = 0;
+            g8_state_drop(m->work, G8_OWNER_MASTER, j);
+            m->fstate_type[j] = f->type;
+        }
         if (f->type < 0)
             continue;
         t = g8_field_types[f->type];
         if (t->role == G8_ROLE_MAP)
             continue;
-        if (m->fstate_type[j] != f->type) {   /* a new field: its state starts again */
-            for (i = 0; i < G8_INSTRUMENTS; i++)
-                m->fstate[j][i] = 0;
-            m->fstate_type[j] = f->type;
-        }
         if (t->bus)
             t->bus_set(f->hnd, m->work->bp[t->bus - 1], m->work->have[t->bus - 1]);
         for (i = 0; i < G8_INSTRUMENTS; i++) {
@@ -251,15 +323,9 @@ static void generate(g8_master *m)
             if (!g8_inst_live(mp, i) || (depth = g8_pose_depth(fp, t->shape, ip->x, ip->y)) <= 0.0f)
                 continue;
             switch (t->role) {
-            case G8_ROLE_GENERATOR: {
-                float a = g8_atan2_turns(ip->x - fp->x, ip->y - fp->y);
+            case G8_ROLE_GENERATOR:
                 rt->driven = 1;
-                mem[nm].sound = (int8_t)i;
-                mem[nm].depth = depth;
-                mem[nm].angle = a < 0.0f ? a + 1.0f : a;
-                nm++;
                 break;
-            }
             case G8_ROLE_TRANSFORMER:
                 rt->trans[rt->ntrans] = (int8_t)j;
                 rt->tdepth[rt->ntrans] = depth;
@@ -277,20 +343,28 @@ static void generate(g8_master *m)
                 break;
             }
         }
-        if (t->role == G8_ROLE_GENERATOR && nm && m->running) {
-            g8_field_ctx c;
-            c.page = 0;
-            c.seed = mp->seed;
-            c.id = f->id;
-            c.h = f->hnd;
-            c.t0 = m->t0;
-            c.f0 = m->f0;
-            c.len = m->len;
-            c.state = m->fstate[j];
-            c.emit = emit;
-            c.owner = m;
-            t->schedule(&c, mem, nm);
-        }
+    }
+    for (j = 0; j < G8_MASTER_FIELDS && m->running; j++) {
+        const g8_field *f = &mp->field[j];
+        const g8_field_type *t;
+        g8_field_ctx c;
+        int fresh, nm;
+        if (f->type < 0 || (t = g8_field_types[f->type])->role != G8_ROLE_GENERATOR || !(nm = members(m, j, mem)))
+            continue;
+        ctx_base(m, &c);
+        c.id = f->id;
+        c.h = f->hnd;
+        c.steps = g8_field_steps_c(f);
+        c.w = m->fpose[j].w;
+        c.hh = m->fpose[j].h;
+        c.bw = f->w;
+        c.bh = f->h;
+        c.state = m->fstate[j];
+        c.emit = emit;
+        c.owner = m;
+        if (t->state && !(c.big = g8_state_get(m->work, G8_OWNER_MASTER, (uint8_t)j, t->state, &fresh)))
+            continue;                       /* no room for its state: it rests */
+        t->schedule(&c, mem, nm);
     }
 }
 
@@ -408,6 +482,7 @@ void g8_master_render(g8_master *m, float *l, float *r, uint32_t n)
         m->page[i].running = m->running;
     }
     poses(m);
+    due(m);
     generate(m);
     arrivals(m);
     for (k = 0; k < n; k++)

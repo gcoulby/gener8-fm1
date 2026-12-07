@@ -21,8 +21,7 @@ static void bus_set(const float *h, float *bp, uint8_t *have)
 }
 
 const g8_field_type g8_field_reverb = {
-    "REVERB", G8_ROLE_FX, G8_SHAPE_CIRCLE, 440.0f, 440.0f,
-    2, {{"SIZE", 0.7f, size_text}, {"DAMPING", 0.4f, 0}},
-    {0, 0}, {0, 0}, {0, 0},
-    0, 0, 0, 0, G8_BUS_SPACE + 1, bus_set,
+    .name = "REVERB", .role = G8_ROLE_FX, .shape = G8_SHAPE_CIRCLE, .w = 440.0f, .h = 440.0f,
+    .nhandles = 2, .handle = {{"SIZE", 0.7f, size_text}, {"DAMPING", 0.4f, 0}},
+    .bus = G8_BUS_SPACE + 1, .bus_set = bus_set,
 };

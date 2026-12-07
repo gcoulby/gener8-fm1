@@ -27,8 +27,7 @@ static void bus_set(const float *h, float *bp, uint8_t *have)
 }
 
 const g8_field_type g8_field_delay = {
-    "DELAY", G8_ROLE_FX, G8_SHAPE_CIRCLE, 320.0f, 320.0f,
-    2, {{"TIME", 0.5f, time_text}, {"FEEDBACK", 0.55f, 0}},
-    {0, 0}, {0, 0}, {0, 0},
-    0, 0, 0, 0, G8_BUS_DELAY + 1, bus_set,
+    .name = "DELAY", .role = G8_ROLE_FX, .shape = G8_SHAPE_CIRCLE, .w = 320.0f, .h = 320.0f,
+    .nhandles = 2, .handle = {{"TIME", 0.5f, time_text}, {"FEEDBACK", 0.55f, 0}},
+    .bus = G8_BUS_DELAY + 1, .bus_set = bus_set,
 };

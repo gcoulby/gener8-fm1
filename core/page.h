@@ -20,6 +20,7 @@
 #ifndef G8_PAGE_INCLUDED
 #define G8_PAGE_INCLUDED
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "field.h"
@@ -30,7 +31,6 @@
 #define G8_PAGE_FIELDS 6
 #define G8_PAGE_SOUNDS 4
 #define G8_RIPPLES 8
-#define G8_EVENTS 16
 #define G8_HITS 4
 #define G8_BLOCK_MAX 256u
 #define G8_VOICES 12
@@ -57,6 +57,12 @@ typedef struct {
     float axis_min[2], axis_max[2];
     g8_motion mot;
 } g8_field;
+
+/* A sequencer's steps live where a map keeps its axes' ranges, which it has none of: G8_STEPS bytes */
+typedef char g8_steps_fit[offsetof(g8_field, axis_max) == offsetof(g8_field, axis_min) + 2 * sizeof(float) &&
+                                  G8_STEPS <= 4 * sizeof(float) ? 1 : -1];
+static inline int8_t *g8_field_steps(g8_field *f) { return (int8_t *)(void *)f->axis_min; }
+static inline const int8_t *g8_field_steps_c(const g8_field *f) { return (const int8_t *)(const void *)f->axis_min; }
 
 typedef struct {
     int8_t type;                   /* index in g8_sound_types, -1 for an empty slot */
@@ -91,6 +97,7 @@ typedef struct {
     float pitch, pan, gain, reach;  /* placement */
     int32_t root_index;             /* its own note, as a scale index */
     float gl, gr;                   /* the pan gains reached at the end of the last block */
+    float last_note;                /* the last note it started, for a glide from it; 0 for none yet */
     uint32_t last_ripple;           /* sample of the last ripple it answered */
     uint8_t answered;               /* it has answered one */
     uint8_t driven;                 /* inside a generator: it does not listen to ripples */
@@ -145,9 +152,6 @@ typedef struct g8_page {
     int32_t fstate[G8_PAGE_FIELDS][G8_PAGE_SOUNDS];  /* each field's own state, a value a sound */
     float ins_state[G8_PAGE_SOUNDS][G8_PAGE_FIELDS][G8_INSERT_STATE];
     g8_ripple rip[G8_RIPPLES];
-    g8_event ev[G8_EVENTS];
-    uint16_t ev_off[G8_EVENTS];
-    int nev;
     uint32_t notes[G8_PAGE_SOUNDS];   /* notes each sound has started, for the screen */
     float last_vel[G8_PAGE_SOUNDS];
     /* the block in progress */
@@ -183,7 +187,8 @@ void g8_master_out(float *l, float *r, uint32_t n);
 /* The master plays the instrument at tick + tfrac (in the next block), as g8_hit says */
 void g8_page_hit(g8_page *pg, uint32_t tick, float tfrac, int32_t degree, float vel, uint32_t dur, int chain,
                  int ripple);
-/* A held note on a sound, from a key: starts with the next block and sends a ripple. */
+/* A held note on a sound, from a key: starts with the next block and sends a ripple. It waits in the work's queue
+ * (fx.h), so the page must have its work. */
 void g8_page_key_on(g8_page *pg, int sound, float note, float vel);
 void g8_page_key_off(g8_page *pg, int sound, float note);
 void g8_page_silence(g8_page *pg);
@@ -197,6 +202,13 @@ void g8_page_idle(g8_page *pg, uint32_t n);
 int g8_page_voices(const g8_page *pg);
 /* How far a ripple has spread, in world units, `samples` after it left */
 float g8_page_ripple_radius(const g8_page *pg, uint32_t samples);
+/* The most notes one note may become through a sound's transformers */
+#define G8_CHAIN 16
+/* Runs e through transformers in order: fields[idx[j]] (posed at poses[idx[j]]) at depth[j], each with its state at
+ * state + idx[j] * stride; c holds what every field sees (the clock, the key). What becomes of e goes to out, at
+ * most cap (and G8_CHAIN); returns how many. */
+int g8_chain(g8_field_ctx *c, const g8_field *fields, const g8_pose *poses, const int8_t *idx, const float *depth,
+             int nt, int32_t *state, int stride, const g8_event *e, g8_event *out, int cap);
 /* A shape's depth at a point: 1 at the centre, 0 at the edge, below 0 outside */
 float g8_pose_depth(const g8_pose *f, int shape, float px, float py);
 /* A field's depth at a point: 1 at the centre, 0 at the edge, below 0 outside */

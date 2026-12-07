@@ -23,8 +23,7 @@ static void bus_set(const float *h, float *bp, uint8_t *have)
 }
 
 const g8_field_type g8_field_shimmer = {
-    "SHIMMER", G8_ROLE_FX, G8_SHAPE_CIRCLE, 460.0f, 460.0f,
-    2, {{"SIZE", 0.75f, size_text}, {"SHIMMER", 0.45f, 0}},
-    {0, 0}, {0, 0}, {0, 0},
-    0, 0, 0, 0, G8_BUS_SPACE + 1, bus_set,
+    .name = "SHIMMER", .role = G8_ROLE_FX, .shape = G8_SHAPE_CIRCLE, .w = 460.0f, .h = 460.0f,
+    .nhandles = 2, .handle = {{"SIZE", 0.75f, size_text}, {"SHIMMER", 0.45f, 0}},
+    .bus = G8_BUS_SPACE + 1, .bus_set = bus_set,
 };

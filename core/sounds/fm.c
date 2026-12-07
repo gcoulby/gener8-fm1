@@ -41,6 +41,8 @@ static void note_on(g8_voice *v, const float *c, float sr)
     v->stage = ATTACK; /* from the present level, so a stolen voice does not click */
 }
 
+static void retune(g8_voice *v, float note, float sr) { v->s[S_CINC] = g8_midi_hz(note) / sr; }
+
 static void note_off(g8_voice *v)
 {
     if (v->stage != IDLE)
@@ -107,4 +109,5 @@ static void render(g8_voice *v, const float *c, float *out, float *r, uint32_t n
     v->stage = stage;
 }
 
-const g8_sound_type g8_sound_fm = {"FM", 0, G8_FM_NPARAMS, G8_FM_ATTACK, PARAMS, coefs, note_on, note_off, render, 0, 0, 0};
+const g8_sound_type g8_sound_fm = {"FM", 0, G8_FM_NPARAMS, G8_FM_ATTACK, PARAMS, coefs, note_on, note_off, render, 0, 0, 0,
+                                    retune};
