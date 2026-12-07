@@ -4,12 +4,18 @@
  * with a canvas of its own: SELECT picks an object, K1..K4 turn the four
  * values the knob page shows, and the buttons pick the layer (role) or page of
  * knobs. GLO goes into the selected instrument's own canvas and back out.
- * LFO moves things, REC changes what an object is, PRESETS loads a preset
- * canvas; on the master ALGORITHM zooms, inside an instrument it steps to the
- * next one. The engine is core/ (master.c, page.c, fx.c), compiled apart; this
- * file is the screen, the controls and the audio interrupt's glue. Part of
+ * LFO moves things. Holding GLO and turning ALGORITHM makes something or
+ * changes what it is: an instrument's or a sound's voice, a field's type within
+ * its role, or a new one on a layer's + slot. PRESETS loads a canvas, a preset
+ * or a saved patch; SAVE saves the canvas as a patch (held, PRESETS picks which
+ * slot). On the master ALGORITHM zooms, inside an instrument it steps to the
+ * next one. PLAY plays and stops; REC is kept for recording. The engine is
+ * core/ (master.c, page.c, fx.c), compiled apart; this file is the screen, the
+ * controls and the audio interrupt's glue. Part of
  * fm1-base's unity build (device/unity.c, host/plat_host.c), after the
  * platform: gfx.c and announce.c are in scope. */
+#include <stddef.h>
+
 #include "field.h"
 #include "fields/pulse.h"
 #include "fx.h"
@@ -53,10 +59,13 @@ static const uint16_t SOUND_COLOUR[G8_PAGE_SOUNDS] = {
  * tempo, inside an instrument its map), ENV a sound's envelope, LFO motion
  * (again: breathing), FX the effects. HOME places things, EDIT turns the
  * selected object's own values (again: its next four), ARP and SEQ go to the
- * generators and transformers. REC changes the selected slot's type, empty
- * slots included. On the master an instrument's EDIT and ENV turn its first
- * sound. GLO is not a knob page: it goes in and out of an instrument. */
-enum { M_PLACE, M_EDIT, M_ENV, M_GEN, M_TRANS, M_MAP, M_LFO, M_BREATHE, M_FX, M_TYPE, NMODES };
+ * generators and transformers. A layer that can hold more ends its list with a
+ * + slot: on the master HOME and EDIT add an instrument, inside they add a
+ * sound; ARP, SEQ and FX add a field of their role, SEL inside adds a map. On
+ * the master an instrument's EDIT and ENV turn its first sound. GLO is not a
+ * knob page: tapped it goes in and out of an instrument, held it makes ALGORITHM
+ * choose what the selected thing is. */
+enum { M_PLACE, M_EDIT, M_ENV, M_GEN, M_TRANS, M_MAP, M_LFO, M_BREATHE, M_FX, NMODES };
 
 static const struct {
     const char *name;
@@ -65,7 +74,6 @@ static const struct {
     [M_PLACE] = {"PLACE", B_HOME}, [M_EDIT] = {"EDIT", B_EDIT},  [M_ENV] = {"ENVELOPE", B_ENV},
     [M_GEN] = {"GENERATORS", B_ARP}, [M_TRANS] = {"TRANSFORM", B_SEQ}, [M_MAP] = {"MAP + KEY", B_SEL},
     [M_LFO] = {"MOTION", B_LFO},   [M_BREATHE] = {"BREATHE", B_LFO}, [M_FX] = {"FX", B_FX},
-    [M_TYPE] = {"TYPE", B_REC},
 };
 
 /* the two views: the master canvas, and one instrument's own */
@@ -82,11 +90,10 @@ enum { V_MASTER, V_INST };
 #define SEL (MV ? set.msel : set.sel)
 
 /* ------------------------------------------------------------- settings --- */
-/* Saved as five store objects: the controls and the master canvas (tempo, key, its fields, the instruments'
- * places), then four instruments' own canvases in each of the other four, straight from the canvas. Another magic
- * in the first, or an instrument that does not check out, loads the default canvas. */
-#define SET_MAGIC 0x47384D35u            /* "G8M5" */
-#define INST_PER_REC 4
+/* The settings: the controls, which patch is loaded, and which of the saved patches there are. The canvas itself is
+ * saved as a patch (below), never here. Another magic loads the defaults. */
+#define SET_MAGIC 0x47384D36u            /* "G8M6" */
+#define NUSER APP_USER_PATCHES
 typedef struct {
     uint32_t magic;
     int8_t octave;                       /* -2 .. +2 */
@@ -99,19 +106,12 @@ typedef struct {
     uint8_t running;
     uint8_t epage;                       /* EDIT's page of four values */
     uint8_t zoom;                        /* the master's: 0 all of it, 1 a quarter, 2 closer */
-    uint8_t preset;                      /* the preset last loaded, where PRESETS turns from */
+    uint8_t preset;                      /* the canvas loaded: a preset (< G8_NPRESETS), else saved patch
+                                          * preset - G8_NPRESETS */
     uint8_t rsv;
-    uint32_t seed;
-    float tempo;
-    uint8_t root, scale, rsv2[2];
-    g8_field field[MF];
-    g8_place place[G8_INSTRUMENTS];
+    uint16_t user_len[NUSER];            /* each saved patch's length in bytes; 0: that slot is empty */
 } settings_t;
-#define INST_REC_SIZE (INST_PER_REC * sizeof(g8_patch))
-typedef char settings_fit[sizeof(settings_t) <= PLAT_STORE_MAX && INST_REC_SIZE <= PLAT_STORE_MAX &&
-                                  G8_INSTRUMENTS == INST_PER_REC * (OBJ_NOBJ - OBJ_INST1)
-                              ? 1
-                              : -1];
+typedef char settings_fit[sizeof(settings_t) <= PLAT_STORE_MAX && G8_NPRESETS + NUSER < 256 ? 1 : -1];
 static settings_t set;
 static uint8_t set_dirty;
 
@@ -124,11 +124,13 @@ static PLAT_POOL g8_work work;           /* the engine's big buffers and the bus
 
 /* Changes the render makes itself at the start of a block, so it never plays half of one: the whole canvas
  * replaced (a preset), or an object's type. The controls fill in the request and set req_kind last; the render
- * clears it. */
-enum { REQ_NONE, REQ_PRESET, REQ_TYPE };
+ * clears it. A saved patch is read from the flash by the main loop, which the render must not race: REQ_HOLD stops
+ * everything and holds the render silent (held) until the main loop has the new canvas in place and lets it go. */
+enum { REQ_NONE, REQ_PRESET, REQ_TYPE, REQ_HOLD };
 static volatile uint8_t req_kind, req_view, req_inst, req_obj;
 static volatile int8_t req_type;
-static volatile float req_x, req_y;      /* where a new instrument goes */
+static volatile float req_x, req_y;      /* where a new instrument or master field goes */
+static volatile uint8_t held;            /* the render is held silent: the main loop is replacing the canvas */
 
 /* key notes from the main loop to the render: one writer, one reader */
 #define EVQ 32u
@@ -152,6 +154,8 @@ static void play(uint32_t e)
     int sound = (int)(e >> 20 & 15u);
     g8_page *pg = &eng.page[(e >> 24) % G8_INSTRUMENTS];
     float note = (float)(e & 0x7Fu);
+    if (held)
+        return;                          /* (the canvas is being replaced) */
     if (e >> 16 & 1u)
         g8_page_key_on(pg, sound, note, (float)((e >> 8) & 0x7Fu) / 127.0f);
     else
@@ -189,8 +193,8 @@ static int lead(int i)
     return -1;
 }
 
-/* a type for an object of an instrument's canvas, as REC asks: a field or sound of that type in its slot, where it
- * was, or none */
+/* a type for an object of an instrument's canvas, as GLO held and ALGORITHM ask: a field or sound of that type in
+ * its slot, where it was, or none */
 static void set_type(g8_patch *p, int o, int type)
 {
     if (o < PF) {
@@ -219,7 +223,7 @@ static void set_master_type(int o, int type)
 {
     if (o < MF) {
         g8_field *f = &mp.field[o];
-        float x = f->type >= 0 ? f->x : 0.0f, y = f->type >= 0 ? f->y : 0.0f;
+        float x = f->type >= 0 ? f->x : req_x, y = f->type >= 0 ? f->y : req_y;
         g8_master_stop_field(&eng, o);
         if (type < 0)
             f->type = -1;
@@ -255,6 +259,9 @@ static void requests(void)               /* audio interrupt, before the block */
                 g8_page_stop(&eng.page[req_inst]);   /* a field's own state belongs to its type */
             set_type(&mp.inst[req_inst], req_obj, req_type);
         }
+    } else if (k == REQ_HOLD) {
+        g8_master_stop(&eng);
+        held = 1;
     }
     if (k)
         req_kind = REQ_NONE;
@@ -275,6 +282,11 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     }
     midi_in();
     requests();
+    if (held) {                          /* the canvas is being replaced: silence */
+        for (i = 0; i < 2u * n; i++)
+            lr[i] = 0;
+        return;
+    }
     eng.running = set.running;
     g8_master_render(&eng, out_l, out_r, n);
     for (i = 0; i < n; i++) {
@@ -348,11 +360,18 @@ static int obj_exists(int o)
     return PATCH.sound[o - PF].type >= 0;
 }
 
+/* what a layer's + slot adds (add_kind): a field of a role (G8_ROLE_*), a sound or instrument, or nothing */
+enum { ADD_NONE = -1, ADD_SOUND = G8_NROLES };
+static int add_kind(int mode);
+static int is_add(int o, int mode);
+
 static uint16_t obj_colour(int o)
 {
     const g8_field_type *t = ftype(o);
-    if (!obj_exists(o))
-        return C_INK_DIM;
+    if (!obj_exists(o)) {
+        int k = add_kind(set.mode);
+        return is_add(o, set.mode) && k < ADD_SOUND ? ROLE_COLOUR[k] : C_INK_DIM;
+    }
     if (t)
         return ROLE_COLOUR[t->role];
     return MV ? INST_COLOUR[inst_of(o)] : SOUND_COLOUR[o - PF];
@@ -389,12 +408,51 @@ static int type_ok(int field, int t)
     return MV ? ft->role != G8_ROLE_MAP : !ft->bus;
 }
 
-/* which objects a knob page's SELECT steps through */
+/* What a layer's + slot adds: a field of a role, a sound (inside) or an instrument (on the master), or nothing */
+static int add_kind(int mode)
+{
+    switch (mode) {
+    case M_PLACE:
+    case M_EDIT:
+        return ADD_SOUND;
+    case M_GEN:
+        return G8_ROLE_GENERATOR;
+    case M_TRANS:
+        return G8_ROLE_TRANSFORMER;
+    case M_FX:
+        return G8_ROLE_FX;
+    case M_MAP:
+        return MV ? ADD_NONE : G8_ROLE_MAP;
+    default:
+        return ADD_NONE;
+    }
+}
+
+/* the layer's + slot: the first empty slot of the kind it adds, or -1 (none, or every slot full) */
+static int add_slot(int mode)
+{
+    int k = add_kind(mode), o, lo, hi;
+    if (k == ADD_NONE)
+        return -1;
+    lo = k == ADD_SOUND ? (MV ? MF : PF) : 0;
+    hi = k == ADD_SOUND ? NOBJ : (MV ? MF : PF);
+    for (o = lo; o < hi; o++)
+        if (!obj_exists(o))
+            return o;
+    return -1;
+}
+
+/* an empty slot selected in a layer that adds that kind: a + slot, where something new will be made */
+static int is_add(int o, int mode)
+{
+    int k = add_kind(mode);
+    return !obj_exists(o) && k != ADD_NONE && (k == ADD_SOUND) != is_field(o);
+}
+
+/* which objects a knob page's SELECT steps through (its + slot apart: obj_next) */
 static int obj_in_mode(int o, int mode)
 {
     const g8_field_type *t = ftype(o);
-    if (mode == M_TYPE)
-        return 1;                        /* every slot, the empty ones too */
     if (!obj_exists(o))
         return 0;
     switch (mode) {
@@ -418,16 +476,28 @@ static int obj_in_mode(int o, int mode)
     }
 }
 
+/* The next object in the knob page's list, dir +1 or -1: its objects in slot order, then its + slot, round again;
+ * -1 if the list is empty. From an object not in the list, the first (or last) */
 static int obj_next(int from, int dir, int mode)
 {
-    int i, o = from, n = NOBJ;
-    for (i = 0; i < n; i++) {
-        o = (o + dir + n) % n;
+    int list[MOBJ + 1], n = 0, o, i, at = -1, add = add_slot(mode);
+    for (o = 0; o < NOBJ; o++)
         if (obj_in_mode(o, mode))
-            return o;
-    }
-    return -1;
+            list[n++] = o;
+    if (add >= 0)
+        list[n++] = add;
+    if (!n)
+        return -1;
+    for (i = 0; i < n; i++)
+        if (list[i] == from || (is_add(from, mode) && list[i] == add))
+            at = i;
+    if (at < 0)
+        return list[dir > 0 ? 0 : n - 1];
+    return list[(at + dir + n) % n];
 }
+
+/* the objects of a layer, + slot included: whether o is one */
+static int obj_listed(int o, int mode) { return obj_in_mode(o, mode) || (is_add(o, mode) && add_slot(mode) >= 0); }
 
 /* ------------------------------------------------------------------ text --- */
 static void text_cat(char *d, const char *s)
@@ -542,11 +612,22 @@ static void note_text(int32_t m, char *b)
     int_text(m / 12 - 1, b);
 }
 
+/* what a + slot makes, by the kind its layer adds */
+static const char *kind_name(int k)
+{
+    static const char *const N[G8_NROLES + 1] = {"GENERATOR", "TRANSFORM", "EFFECT", "MAP", "VOICE"};
+    return k < 0 ? "" : N[k];
+}
+
 static void obj_name(int o, char *b)
 {
     const g8_field_type *t = ftype(o);
     b[0] = 0;
-    if (is_field(o)) {
+    if (is_add(o, set.mode)) {
+        int k = add_kind(set.mode);
+        text_cat(b, "+ ");
+        text_cat(b, k == ADD_SOUND ? (MV ? "INSTRUMENT" : "SOUND") : kind_name(k));
+    } else if (is_field(o)) {
         if (t)
             text_cat(b, t->name);
         else {
@@ -582,7 +663,7 @@ static void load_text(uint32_t tenths, char *b)
 /* ----------------------------------------------------------- the knobs --- */
 /* what each of K1..K4 turns on the knob page shown, for the selected object */
 enum { K_NONE, K_X, K_Y, K_SIZE, K_REACH, K_HANDLE, K_PARAM, K_ROOT, K_SCALE, K_PLO, K_PHI, K_TEMPO, K_SEED,
-       K_MTYPE, K_MBEATS, K_MSIZE, K_MSHAPE, K_BREATHE, K_BBEATS, K_TYPE };
+       K_MTYPE, K_MBEATS, K_MSIZE, K_MSHAPE, K_BREATHE, K_BBEATS };
 
 /* cycle lengths in beats that motion steps through */
 static const uint8_t BEATS[] = {1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128};
@@ -645,10 +726,6 @@ static knob knob_of(int k)
         if (obj_in_mode(o, M_BREATHE))
             n.what = k == 0 ? K_BREATHE : k == 1 ? K_BBEATS : K_NONE;
         break;
-    case M_TYPE:
-        if (k == 0)
-            n.what = K_TYPE;
-        break;
     case M_MAP:   /* the key everywhere; on the master the tempo and seed, inside the map's pitch range */
         n.what = k == 0 ? K_ROOT : k == 1 ? K_SCALE : MV ? (k == 2 ? K_TEMPO : K_SEED) : (k == 2 ? K_PLO : K_PHI);
         break;
@@ -676,7 +753,7 @@ static g8_field *pitch_map(int *axis)
 static void knob_label(knob n, char *b)
 {
     static const char *const L[] = {"", "X", "Y", "SIZE", "REACH", "", "", "KEY", "SCALE", "LOW", "HIGH", "TEMPO",
-                                    "SEED", "MOTION", "BEATS", "", "", "BREATHE", "BEATS", "TYPE"};
+                                    "SEED", "MOTION", "BEATS", "", "", "BREATHE", "BEATS"};
     static const char *const SIZE_L[G8_NMOTIONS] = {"", "RADIUS", "AMOUNT", "REACH", "LENGTH", "SIZE"};
     static const char *const SHAPE_L[G8_NMOTIONS] = {"", "PHASE", "", "ANGLE", "SWING", "RATIO"};
     b[0] = 0;
@@ -803,11 +880,6 @@ static float knob_value(knob n, char *b)
         uint_text((uint32_t)(obj_motion(o)->breathe * 100.0f + 0.5f), b);
         text_cat(b, "%");
         return obj_motion(o)->breathe;
-    case K_TYPE: {
-        int t = slot_type(o), f = is_field(o);
-        text_cat(b, t < 0 ? "NONE" : f ? g8_field_types[t]->name : g8_sound_types[t]->name);
-        return (float)(t + 1) / (float)(f ? g8_nfield_types : g8_nsound_types);
-    }
     case K_SEED:
         uint_text(mp.seed, b);
         return (float)(mp.seed % 100u) / 99.0f;
@@ -903,22 +975,6 @@ static void knob_turn(knob n, int32_t d)
     case K_BREATHE:
         obj_motion(o)->breathe = g8_clampf(obj_motion(o)->breathe + 0.02f * fd, 0.0f, 1.0f);
         break;
-    case K_TYPE: {
-        int cur = slot_type(o), f = is_field(o), nt = f ? g8_nfield_types : g8_nsound_types, t = cur;
-        do   /* the next type this slot may hold, or none */
-            t += d > 0 ? 1 : -1;
-        while (t >= 0 && t < nt && !type_ok(f, t));
-        if (t < -1 || t >= nt || t == cur || req_kind != REQ_NONE)
-            break;
-        req_view = set.view;             /* the render makes the change, between blocks */
-        req_inst = set.inst;
-        req_obj = (uint8_t)o;
-        req_type = (int8_t)t;
-        req_x = MV ? g8_clampf(cam_x, -half_w(), half_w()) : 0.0f;
-        req_y = MV ? g8_clampf(cam_y, -half_h(), half_h()) : 0.0f;
-        req_kind = REQ_TYPE;
-        break;
-    }
     case K_SEED:
         mp.seed = (uint32_t)((int32_t)mp.seed + d);
         break;
@@ -928,6 +984,7 @@ static void knob_turn(knob n, int32_t d)
 /* ------------------------------------------------------------- settings --- */
 static void settings_defaults(void)
 {
+    int i;
     set.magic = SET_MAGIC;
     set.octave = 0;
     set.mode = M_PLACE;
@@ -940,7 +997,9 @@ static void settings_defaults(void)
     set.epage = 0;
     set.zoom = 1;
     set.preset = G8_PRESET_CHOIR;
-    g8_master_patch_default(&mp);
+    set.rsv = 0;
+    for (i = 0; i < NUSER; i++)
+        set.user_len[i] = 0;
 }
 
 static int motion_ok(const g8_motion *m)
@@ -986,72 +1045,105 @@ static int inst_ok(const g8_patch *p)
     return 1;
 }
 
-static int settings_ok(void)
+/* a whole canvas as the controls may leave it */
+static int canvas_ok(void)
 {
     int i;
-    if (set.magic != SET_MAGIC || set.octave < -2 || set.octave > 2 || set.mode >= NMODES || set.view > V_INST ||
-        set.msel >= MOBJ || set.sel >= IOBJ || set.inst >= G8_INSTRUMENTS || set.key_sound >= G8_PAGE_SOUNDS ||
-        set.epage > 2 || set.zoom > 2 || set.preset >= G8_NPRESETS || set.root > 11 ||
-        set.scale >= (uint8_t)g8_nscales || !(set.tempo >= 20.0f && set.tempo <= 300.0f))
+    if (mp.root > 11 || mp.scale >= (uint8_t)g8_nscales || !(mp.tempo >= 20.0f && mp.tempo <= 300.0f))
         return 0;
     for (i = 0; i < MF; i++)
-        if (!field_ok(&set.field[i], 800.0f, 480.0f, 3200.0f))
+        if (!field_ok(&mp.field[i], 800.0f, 480.0f, 3200.0f))
             return 0;
     for (i = 0; i < G8_INSTRUMENTS; i++) {
-        const g8_place *pl = &set.place[i];
+        const g8_place *pl = &mp.place[i];
         if (!(pl->x >= -800.0f && pl->x <= 800.0f && pl->y >= -480.0f && pl->y <= 480.0f && pl->size >= 12.0f &&
-              pl->size <= 96.0f && pl->reach >= 0.0f && pl->reach <= 24.0f) || !motion_ok(&pl->mot))
+              pl->size <= 96.0f && pl->reach >= 0.0f && pl->reach <= 24.0f) || !motion_ok(&pl->mot) ||
+            !inst_ok(&mp.inst[i]))
             return 0;
     }
     return 1;
 }
 
-static void settings_load(void)
+/* ------------------------------------------------------ saved patches --- */
+/* A saved patch is the canvas's bytes up to the end of its last instrument with a sound (the rest is empty
+ * instruments, cleared on loading), cut into objects of PLAT_STORE_MAX: a canvas of few instruments takes one or
+ * two. The settings keep each one's length, 0 for an empty slot. */
+typedef char patch_fits[sizeof(g8_master_patch) <= APP_USER_PARTS * PLAT_STORE_MAX ? 1 : -1];
+
+static uint32_t canvas_len(void)
 {
-    int r, i;
-    if (plat_store_load(OBJ_SETTINGS, &set, sizeof set) != (int)sizeof set || !settings_ok()) {
-        settings_defaults();
-        return;
-    }
-    for (r = 0; r < OBJ_NOBJ - OBJ_INST1; r++) {
-        if (plat_store_load(OBJ_INST1 + (uint32_t)r, &mp.inst[r * INST_PER_REC], INST_REC_SIZE) !=
-            (int)INST_REC_SIZE) {
-            settings_defaults();
-            return;
-        }
-    }
+    int i, last = -1;
     for (i = 0; i < G8_INSTRUMENTS; i++)
-        if (!inst_ok(&mp.inst[i])) {
-            settings_defaults();
-            return;
-        }
-    mp.seed = set.seed;
-    mp.tempo = set.tempo;
-    mp.root = set.root;
-    mp.scale = set.scale;
-    for (i = 0; i < MF; i++)
-        mp.field[i] = set.field[i];
-    for (i = 0; i < G8_INSTRUMENTS; i++)
-        mp.place[i] = set.place[i];
+        if (g8_inst_live(&mp, i))
+            last = i;
+    return (uint32_t)(offsetof(g8_master_patch, inst) + (size_t)(last + 1) * sizeof(g8_patch));
 }
 
-static int settings_save(void)
+static uint32_t part_len(uint32_t len, uint32_t k)
 {
-    int r, i;
-    set.seed = mp.seed;
-    set.tempo = mp.tempo;
-    set.root = mp.root;
-    set.scale = mp.scale;
-    for (i = 0; i < MF; i++)
-        set.field[i] = mp.field[i];
-    for (i = 0; i < G8_INSTRUMENTS; i++)
-        set.place[i] = mp.place[i];
-    if (plat_store_save(OBJ_SETTINGS, &set, sizeof set))
-        return -1;
-    for (r = 0; r < OBJ_NOBJ - OBJ_INST1; r++)
-        if (plat_store_save(OBJ_INST1 + (uint32_t)r, &mp.inst[r * INST_PER_REC], INST_REC_SIZE))
+    uint32_t off = k * PLAT_STORE_MAX;
+    return off >= len ? 0u : len - off < PLAT_STORE_MAX ? len - off : PLAT_STORE_MAX;
+}
+
+static int settings_save(void) { return plat_store_save(OBJ_SETTINGS, &set, sizeof set) ? -1 : 0; }
+
+/* the canvas into slot u (main loop): 0, -8 no room in the flash (nothing written), -1 failed */
+static int user_save(int u)
+{
+    uint32_t len = canvas_len(), k, need = 0;
+    int room = plat_store_room();
+    for (k = 0; k < APP_USER_PARTS; k++)
+        need += part_len(len, k) > 0;
+    if (room >= 0 && room < (int)need)
+        return -8;
+    for (k = 0; k < APP_USER_PARTS; k++)   /* (an empty part drops what a longer patch left there) */
+        if (plat_store_save(OBJ_USER0 + (uint32_t)(u * APP_USER_PARTS) + k, (const uint8_t *)&mp + k * PLAT_STORE_MAX,
+                            part_len(len, k)))
             return -1;
-    return 0;
+    set.user_len[u] = (uint16_t)len;
+    set.preset = (uint8_t)(G8_NPRESETS + u);
+    return settings_save();
+}
+
+/* slot u into the canvas (main loop, the render held or not started): 0, or -1 and the canvas left to be replaced */
+static int user_read(int u)
+{
+    uint32_t len = set.user_len[u], k, n;
+    if (!len || len > sizeof mp)
+        return -1;
+    g8_master_clear(&mp);
+    for (k = 0; (n = part_len(len, k)) > 0; k++)
+        if (plat_store_load(OBJ_USER0 + (uint32_t)(u * APP_USER_PARTS) + k, (uint8_t *)&mp + k * PLAT_STORE_MAX, n) !=
+            (int)n)
+            return -1;
+    return canvas_ok() ? 0 : -1;
+}
+
+static int settings_ok(void)
+{
+    int i;
+    if (set.magic != SET_MAGIC || set.octave < -2 || set.octave > 2 || set.mode >= NMODES || set.view > V_INST ||
+        set.msel >= MOBJ || set.sel >= IOBJ || set.inst >= G8_INSTRUMENTS || set.key_sound >= G8_PAGE_SOUNDS ||
+        set.epage > 2 || set.zoom > 2 || set.preset >= G8_NPRESETS + NUSER)
+        return 0;
+    for (i = 0; i < NUSER; i++)
+        if (set.user_len[i] > sizeof mp)
+            return 0;
+    return 1;
+}
+
+/* boot: the settings, then the canvas they were left on: a saved patch, or a preset (the first if that fails) */
+static void settings_load(void)
+{
+    if (plat_store_load(OBJ_SETTINGS, &set, sizeof set) != (int)sizeof set || !settings_ok())
+        settings_defaults();
+    if (set.preset >= G8_NPRESETS) {
+        if (user_read(set.preset - G8_NPRESETS) == 0)
+            return;
+        set.preset = G8_PRESET_CHOIR;
+        set.view = V_MASTER;
+    }
+    g8_preset_load(&mp, set.preset);
 }
 
 void app_init(void)
@@ -1076,6 +1168,10 @@ static struct {
     float iswell[G8_INSTRUMENTS];        /* each instrument's swell on the master after its notes */
     uint32_t peak_shown, peak_until;     /* the peak, held a second on the screen */
     uint8_t redraw_head, redraw_page, redraw_cards;
+    uint8_t glo_down, glo_turned;        /* GLO held, and ALGORITHM turned meanwhile (no going in or out then) */
+    uint8_t save_down;                   /* SAVE held: PRESETS picks the slot */
+    int8_t save_to;                      /* the slot SAVE writes to, -1 none */
+    uint32_t leave_until;                /* unsaved changes: a second turn of PRESETS before this leaves them */
 } ui;
 
 void app_say(const char *a, const char *b)
@@ -1099,6 +1195,19 @@ void app_say(const char *a, const char *b)
         }
         ann_say(t, 0, ANN_NOW);
     }
+}
+
+static void ui_say_dim(const char *a, const char *b)
+{
+    ui.msg_colour = C_INK_DIM;
+    app_say(a, b);
+}
+
+/* while GLO is held, what ALGORITHM does stays on the screen */
+static void glo_msg_hold(void)
+{
+    if (ui.glo_down)
+        ui.msg_until = plat_ms() + 600000u;
 }
 
 static void say_obj(void)
@@ -1140,7 +1249,7 @@ static void select_obj(int o)
 static void fit_selection(void)
 {
     int o;
-    if (!obj_in_mode(SEL, set.mode) && (o = obj_next(SEL, 1, set.mode)) >= 0) {
+    if (!obj_listed(SEL, set.mode) && (o = obj_next(SEL, 1, set.mode)) >= 0) {
         if (MV)
             set.msel = (uint8_t)o;
         else
@@ -1167,6 +1276,67 @@ static void enter(int i)
     ui.redraw_cards = ui.redraw_page = ui.redraw_head = 1;
 }
 
+/* ------------------------------------------------- what a thing is --- */
+/* GLO held, ALGORITHM turns what the selected slot is: an instrument's voice (its first sound's type), a sound's, or
+ * a field's type within its role; on a + slot it makes one, of its layer's kind. Before the first type: none, which
+ * removes it. The render makes the change, between blocks */
+static int type_kind(int o)
+{
+    int t = slot_type(o);
+    if (!is_field(o))
+        return ADD_SOUND;
+    if (t >= 0)
+        return g8_field_types[t]->role;
+    return is_add(o, set.mode) ? add_kind(set.mode) : ADD_NONE;
+}
+
+static int type_fits(int o, int kind, int t)
+{
+    return !is_field(o) || (type_ok(1, t) && (int)g8_field_types[t]->role == kind);
+}
+
+static const char *type_name(int o, int t)
+{
+    return t < 0 ? "NONE" : is_field(o) ? g8_field_types[t]->name : g8_sound_types[t]->name;
+}
+
+static void type_turn(int32_t d)
+{
+    int o = SEL, f = is_field(o), kind = type_kind(o), nt = f ? g8_nfield_types : g8_nsound_types;
+    int cur = slot_type(o), t = cur;
+    if (kind == ADD_NONE || (f && kind == ADD_SOUND)) {
+        ui_say_dim("ALGORITHM", "NOTHING TO MAKE");
+        return;
+    }
+    if (req_kind != REQ_NONE)
+        return;                          /* the last change is still on its way */
+    do   /* the next type this slot may hold, or none */
+        t += d > 0 ? 1 : -1;
+    while (t >= 0 && t < nt && !type_fits(o, kind, t));
+    if (t < -1 || t >= nt || t == cur)
+        return;
+    req_view = set.view;
+    req_inst = set.inst;
+    req_obj = (uint8_t)o;
+    req_type = (int8_t)t;
+    req_x = MV ? g8_clampf(cam_x, -half_w(), half_w()) : 0.0f;
+    req_y = MV ? g8_clampf(cam_y, -half_h(), half_h()) : 0.0f;
+    req_kind = REQ_TYPE;
+    if (!f && t >= 0) {                  /* the keys play what was made */
+        if (MV)
+            keys_on(inst_of(o), -1);
+        else {
+            set.key_sound = (uint8_t)(o - PF);
+            keys_to = set.key_sound;
+        }
+    }
+    set_dirty = 1;
+    ui.redraw_cards = ui.redraw_page = 1;
+    ui.msg_colour = t >= 0 && f ? ROLE_COLOUR[kind] : MV && !f ? INST_COLOUR[inst_of(o)] : C_INK;
+    app_say(kind == ADD_SOUND ? "VOICE" : kind_name(kind), type_name(o, t));
+    glo_msg_hold();
+}
+
 /* GLO: into the selected instrument, or back out to the master */
 static void glo(void)
 {
@@ -1183,8 +1353,7 @@ static void glo(void)
         enter(inst_of(SEL));
         return;
     }
-    ui.msg_colour = C_INK_DIM;
-    app_say("GLO", inst_of(SEL) >= 0 ? "EMPTY: REC MAKES ONE" : "PICK AN INSTRUMENT");
+    ui_say_dim("GLO", inst_of(SEL) >= 0 ? "HOLD + TURN ALGORITHM" : "PICK AN INSTRUMENT");
 }
 
 /* ALGORITHM inside an instrument: the next or previous one that has a sound */
@@ -1221,15 +1390,15 @@ static void mode_select(int m)
     else if (m == M_EDIT)
         set.epage = 0;
     set.mode = (uint8_t)m;
-    if (!obj_in_mode(SEL, m)) {          /* a layer's button picks one of that layer's objects */
+    if (!obj_listed(SEL, m)) {           /* a layer's button picks one of that layer's objects, or its + slot */
         int o = obj_next(SEL, 1, m);
         if (o >= 0)
             select_obj(o);
     }
     ui.redraw_cards = ui.redraw_page = 1;
-    if ((m == M_FX || m == M_GEN || m == M_TRANS) && !obj_in_mode(SEL, m)) {
+    if ((m == M_FX || m == M_GEN || m == M_TRANS) && !obj_listed(SEL, m)) {
         ui.msg_colour = ROLE_COLOUR[m == M_FX ? G8_ROLE_FX : m == M_GEN ? G8_ROLE_GENERATOR : G8_ROLE_TRANSFORMER];
-        app_say(MODE[m].name, MV ? "NONE ON MASTER" : "NONE HERE");
+        app_say(MODE[m].name, "FULL");
     } else if (m == M_MAP) {
         ui.msg_colour = C_MAP;
         app_say(MV ? "KEY + TEMPO" : MODE[m].name, "");
@@ -1248,25 +1417,139 @@ static void mode_select(int m)
     }
 }
 
-/* PRESETS: the next or previous preset canvas, with its tempo and key */
-static void preset_step(int32_t d)
+/* The canvases PRESETS steps through: the presets, then the saved patches there are */
+static int canvas_listed(int c)
 {
-    int i = ((int)set.preset + (int)d % G8_NPRESETS + G8_NPRESETS) % G8_NPRESETS;
-    if (req_kind != REQ_NONE)
-        return;                          /* the last change is still on its way */
-    req_type = (int8_t)i;
-    req_kind = REQ_PRESET;
-    set.preset = (uint8_t)i;
-    set_dirty = 1;
-    set.view = V_MASTER;                 /* its instruments are new: start from the master's first */
+    return c < G8_NPRESETS || (c < G8_NPRESETS + NUSER && set.user_len[c - G8_NPRESETS]);
+}
+
+static void canvas_name(int c, char *b)
+{
+    b[0] = 0;
+    if (c < G8_NPRESETS) {
+        text_cat(b, g8_preset_names[c]);
+        return;
+    }
+    text_cat(b, "USER ");
+    uint_cat(b, (uint32_t)(c - G8_NPRESETS) + 1u);
+}
+
+/* a new canvas in place: start from the master's first instrument */
+static void canvas_fresh(void)
+{
+    char t[16];
+    set.view = V_MASTER;
     set.msel = MF;
     set.inst = 0;
     set.key_sound = 0;
     keys_to = 0;
     keys_inst = 0;
+    set_dirty = 0;
+    fit_selection();
+    canvas_name(set.preset, t);
     ui.msg_colour = C_INK;
-    app_say("PRESET", g8_preset_names[i]);
-    ui.redraw_cards = ui.redraw_page = 1;
+    app_say(set.preset < G8_NPRESETS ? "PRESET" : "PATCH", t);
+    ui.redraw_cards = ui.redraw_page = ui.redraw_head = 1;
+}
+
+/* a saved patch asked for: read once the render holds still (main loop, each frame) */
+static int8_t user_pending = -1;
+static void user_pending_load(void)
+{
+    if (user_pending < 0 || !held)
+        return;
+    if (user_read(user_pending)) {
+        g8_preset_load(&mp, G8_PRESET_INIT);
+        set.preset = G8_PRESET_INIT;
+    }
+    user_pending = -1;
+    held = 0;
+    canvas_fresh();
+}
+
+/* PRESETS: the next or previous canvas, a preset or a saved patch, with its tempo and key. With changes not saved,
+ * the first turn only warns; another within three seconds leaves them */
+static void preset_step(int32_t d)
+{
+    int c = set.preset, k;
+    uint32_t now = plat_ms();
+    if (req_kind != REQ_NONE || user_pending >= 0)
+        return;                          /* the last change is still on its way */
+    if (set_dirty && now >= ui.leave_until) {
+        ui.leave_until = now + 3000u;
+        ui.msg_colour = C_WARN;
+        app_say("NOT SAVED", "TURN AGAIN: LEAVE");
+        return;
+    }
+    ui.leave_until = 0;
+    for (; d; d += d > 0 ? -1 : 1)       /* a listed canvas a detent */
+        for (k = 0; k < G8_NPRESETS + NUSER; k++) {
+            c = (c + (d > 0 ? 1 : -1) + G8_NPRESETS + NUSER) % (G8_NPRESETS + NUSER);
+            if (canvas_listed(c))
+                break;
+        }
+    set.preset = (uint8_t)c;
+    if (c < G8_NPRESETS) {
+        req_type = (int8_t)c;
+        req_kind = REQ_PRESET;
+        canvas_fresh();
+    } else {
+        user_pending = (int8_t)(c - G8_NPRESETS);
+        req_kind = REQ_HOLD;             /* user_pending_load reads it once the render is held */
+    }
+}
+
+/* SAVE: the slot it writes to unless PRESETS picks another while it is held: the saved patch loaded, else the
+ * first empty slot (-1: none) */
+static int save_default(void)
+{
+    int u;
+    if (set.preset >= G8_NPRESETS)
+        return set.preset - G8_NPRESETS;
+    for (u = 0; u < NUSER; u++)
+        if (!set.user_len[u])
+            return u;
+    return -1;
+}
+
+static void say_save_to(void)
+{
+    char t[16];
+    if (ui.save_to < 0) {
+        ui_say_dim("SAVE TO", "NO EMPTY SLOT");
+        return;
+    }
+    canvas_name(G8_NPRESETS + ui.save_to, t);
+    text_cat(t, set.user_len[ui.save_to] ? " REPLACE" : " EMPTY");
+    ui.msg_colour = C_INK;
+    app_say("SAVE TO", t);
+    ui.msg_until = plat_ms() + 600000u;  /* while SAVE is held */
+}
+
+/* SAVE let go: the canvas into the slot chosen */
+static void save_now(void)
+{
+    char t[16];
+    int rc;
+    ui.msg_colour = C_INK;
+    if (ui.save_to < 0) {
+        ui_say_dim("SAVE", "HOLD + TURN PRESETS");
+        return;
+    }
+    if (req_kind != REQ_NONE || user_pending >= 0) {
+        ui_say_dim("SAVE", "BUSY: AGAIN");
+        return;
+    }
+    rc = user_save(ui.save_to);
+    canvas_name(G8_NPRESETS + ui.save_to, t);
+    if (rc == 0) {
+        set_dirty = 0;
+        app_say("SAVED", t);
+    } else {
+        ui.msg_colour = C_WARN;
+        app_say("SAVE FAILED", rc == -8 ? "FLASH FULL" : t);
+    }
+    ui.redraw_head = 1;
 }
 
 static void octave_step(int32_t d)
@@ -1290,6 +1573,7 @@ static void input(void)
 {
     uint32_t keys, btn = plat_buttons(), k, m;
     int32_t e;
+    user_pending_load();
     touch_poll();
     keys = touch_keys();
     for (k = 0; k < NKEYS; k++) {            /* key 0 is F3 (MIDI 53) */
@@ -1306,6 +1590,19 @@ static void input(void)
     }
     for (k = 0; k < NB; k++) {
         uint32_t bit = 1u << k;
+        if (!(btn & bit) && (ui.btn & bit)) {    /* let go: GLO goes in or out unless ALGORITHM turned; SAVE saves */
+            if (k == B_GLO) {
+                ui.glo_down = 0;
+                ui.msg_until = plat_ms() + 1300u;
+                if (!ui.glo_turned)
+                    glo();
+            } else if (k == B_SAVE) {
+                ui.save_down = 0;
+                ui.msg_until = plat_ms() + 1300u;
+                save_now();
+            }
+            continue;
+        }
         if (!(btn & bit) || (ui.btn & bit))
             continue;
         for (m = 0; m < NMODES; m++)
@@ -1313,8 +1610,20 @@ static void input(void)
                 break;
         if (m < NMODES)
             mode_select((int)m);
-        else if (k == B_GLO)
-            glo();
+        else if (k == B_GLO) {           /* held: ALGORITHM picks what the selected thing is */
+            int kd = type_kind(SEL);
+            char t[24];
+            ui.glo_down = 1;
+            ui.glo_turned = 0;
+            t[0] = 0;
+            if (kd != ADD_NONE && (kd == ADD_SOUND) != is_field(SEL)) {
+                text_cat(t, "TURN: ");
+                text_cat(t, kd == ADD_SOUND ? "VOICE" : kind_name(kd));
+                ui.msg_colour = obj_colour(SEL);
+                app_say("ALGORITHM", t);
+                glo_msg_hold();
+            }
+        }
         else if (k == B_OCTDN)
             octave_step(-1);
         else if (k == B_OCTUP)
@@ -1323,14 +1632,9 @@ static void input(void)
             set.running = !set.running;
             ui.msg_colour = C_INK;
             app_say(set.running ? "PLAY" : "STOP", "");
-        } else if (k == B_SAVE) {
-            ui.msg_colour = C_INK;
-            if (settings_save() == 0) {
-                set_dirty = 0;
-                app_say("SAVED", "");
-            } else {
-                app_say("SAVE", "FAILED");
-            }
+        } else if (k == B_SAVE) {        /* held: PRESETS picks the slot; let go: saved */
+            ui.save_down = 1;
+            ui.save_to = (int8_t)save_default();
         } else {
             ui.msg_colour = C_INK_DIM;
             app_say(BTN_NAME[k], "EMPTY");
@@ -1347,14 +1651,26 @@ static void input(void)
         select_obj(o);
         say_obj();
     }
-    if ((e = plat_enc(EN_ALGO)) != 0) {      /* ALGORITHM: the zoom, or the next instrument */
-        if (MV)
+    if ((e = plat_enc(EN_ALGO)) != 0) {      /* ALGORITHM: GLO held, what the selected thing is; else the zoom, or the
+                                              * next instrument */
+        if (ui.glo_down) {
+            ui.glo_turned = 1;
+            type_turn(e);
+        } else if (MV)
             zoom_step(e);
         else
             inst_step(e);
     }
-    if ((e = plat_enc(EN_PRESET)) != 0)      /* PRESETS: a preset canvas */
-        preset_step(e);
+    if ((e = plat_enc(EN_PRESET)) != 0) {    /* PRESETS: SAVE held, the slot it saves to; else a canvas */
+        if (ui.save_down) {
+            int u = ui.save_to < 0 ? 0 : ui.save_to;
+            u = ((u + (e > 0 ? 1 : -1)) % NUSER + NUSER) % NUSER;
+            ui.save_to = (int8_t)u;
+            say_save_to();
+        } else {
+            preset_step(e);
+        }
+    }
     for (k = 0; k < 4u; k++) {               /* K1..K4: the four values of the knob page shown */
         knob n;
         char l[16], v[16];
@@ -1649,6 +1965,15 @@ static void sound_glyph(int type, int32_t cx, int32_t cy, int32_t r, uint16_t fi
     }
 }
 
+/* a + slot's mark: a ring with a cross, where the new thing will appear */
+static void draw_add(int32_t cx, int32_t cy)
+{
+    uint16_t c = obj_colour(SEL);
+    ring(cx, cy, 8, c);
+    cv_rect(cx - 4, cy, 9, 1, c);
+    cv_rect(cx, cy - 4, 1, 9, c);
+}
+
 /* the footer: voices in use, and the tempo and key */
 static void draw_footer(void)
 {
@@ -1735,8 +2060,8 @@ static void draw_page(void)
         else if (set.key_sound == i)
             ring(cx, cy, r + 2, mix(C_BG, c, 90u));
     }
-    if (set.mode == M_TYPE && !obj_exists(SEL))   /* an empty slot: where a new object will appear */
-        ring(sx(0.0f), sy(0.0f), 6, C_INK_DIM);
+    if (is_add(SEL, set.mode))           /* a + slot: where the new thing will appear */
+        draw_add(sx(0.0f), sy(0.0f));
     draw_footer();
     cv_blit(0, PAGE_Y);
 }
@@ -1827,8 +2152,8 @@ static void draw_master(void)
         else if (set.inst == i)
             ring(cx, cy, r + 2, mix(C_BG, c, 90u));
     }
-    if (set.mode == M_TYPE && !obj_exists(SEL))   /* an empty slot: where a new object will appear */
-        ring(sx(cam_x), sy(cam_y), 6, C_INK_DIM);
+    if (is_add(SEL, set.mode))           /* a + slot: where the new thing will appear */
+        draw_add(sx(cam_x), sy(cam_y));
     draw_footer();
     cv_blit(0, PAGE_Y);
 }
@@ -1839,6 +2164,14 @@ static void draw_cards(void)
     char l[16], v[16];
     uint16_t c = set.mode == M_MAP ? C_MAP : obj_colour(SEL);
     cv_begin(240, CARDS_H, C_BG);
+    if (is_add(SEL, set.mode)) {             /* a + slot: how to make one */
+        obj_name(SEL, l);
+        cv_rect(4, 0, 232, 1, mix(C_BG, c, 120u));
+        cv_text(8, 8, &FONT_S, l, c);
+        cv_text(8, 34, &FONT_XS, "HOLD GLO, TURN ALGORITHM", C_INK_DIM);
+        cv_blit(0, CARDS_Y);
+        return;
+    }
     for (k = 0; k < 4; k++) {
         knob n = knob_of(k);
         int32_t x = 4 + k * 59, w = 55;
@@ -1874,6 +2207,12 @@ void app_frame(void)
     int animating = set.running;
     input();
     ann_tick(now);
+    {
+        static uint8_t req_was;
+        if (req_was && req_kind == REQ_NONE)   /* the render made a change asked for: show what it made */
+            ui.redraw_cards = ui.redraw_page = ui.redraw_head = 1;
+        req_was = req_kind;
+    }
     load_peak = 0;
     if (pk >= ui.peak_shown || now >= ui.peak_until) {   /* the peak, held a second */
         ui.peak_shown = pk;
@@ -1944,7 +2283,7 @@ void app_frame(void)
  * root, scale, hN (selected field's handle N x1000), uN (selected sound's parameter N x1000), type (the selected
  * slot's type, -1 empty), mtype (its motion), msize, preset, epage, zoom, peak (the output's peak since the last
  * look, x1000), audible (1: that peak is above 0.01), fields, sounds (in the view shown: on the master, sounds
- * counts instruments) */
+ * counts instruments), saved (the saved patches there are), save_to (the slot SAVE writes to) */
 int app_expect(const char *what, int *got)
 {
     int i, o = SEL;
@@ -1982,6 +2321,12 @@ int app_expect(const char *what, int *got)
         *got = (int)(obj_motion(o)->size + 0.5f);
     else if (!strcmp(what, "preset"))
         *got = set.preset;
+    else if (!strcmp(what, "saved")) {
+        *got = 0;
+        for (i = 0; i < NUSER; i++)
+            *got += set.user_len[i] != 0;
+    } else if (!strcmp(what, "save_to"))
+        *got = ui.save_to;
     else if (!strcmp(what, "epage"))
         *got = set.epage % edit_pages(o);
     else if (!strcmp(what, "zoom"))

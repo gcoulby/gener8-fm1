@@ -737,13 +737,14 @@ static void test_master(void)
     check(most <= G8_MASTER_VOICES && pk <= 1.0f, "within the shared voice cap and full scale");
 }
 
-/* every preset: it sounds, within full scale, the same every time, and within the voice cap */
+/* every preset that plays itself: it sounds, within full scale, the same every time, and within the voice cap.
+ * Init, the blank canvas: one instrument, no fields, silent until played */
 static void test_presets(void)
 {
     static char names[G8_NPRESETS][2][32];
-    int i;
+    int i, live = 0, nf = 0;
     printf("presets\n");
-    for (i = 0; i < G8_NPRESETS; i++) {
+    for (i = 0; i < G8_PRESET_INIT; i++) {
         master_log g, g2;
         float pk, pk2;
         int most, most2, k, chained = 0;
@@ -762,6 +763,20 @@ static void test_presets(void)
         snprintf(names[i][1], sizeof names[i][1], "preset/%s/notes", g8_preset_names[i]);
         record(names[i][0], h1);
         record(names[i][1], g.hash);
+    }
+    g8_preset_load(&mpatch, G8_PRESET_INIT);
+    for (i = 0; i < G8_INSTRUMENTS; i++)
+        live += g8_inst_live(&mpatch, i);
+    for (i = 0; i < G8_MASTER_FIELDS; i++)
+        nf += mpatch.field[i].type >= 0;
+    {
+        master_log g;
+        float pk;
+        int most;
+        render_master(4.0f, &g, &pk, &most, 1, 0.0f, 0);
+        printf("  INIT     one instrument (%d), %d master fields, peak %.4f\n", live, nf, pk);
+        check(live == 1 && nf == 0 && g8_inst_live(&mpatch, 0), "INIT is one instrument and no master fields");
+        check(g.n == 0 && pk < 1e-6f, "INIT is silent until played");
     }
 }
 

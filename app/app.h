@@ -12,10 +12,21 @@
 #define APP_SR 44100.0f
 #define APP_TOUCH                        /* velocity and pressure from the keys (lib/touch.h) */
 
-/* the store: the app's settings (the controls and the master canvas), the panel calibration (the platform's) and the
- * instruments' own canvases, four in each, and their flash offsets */
-enum { OBJ_SETTINGS, OBJ_PANEL, OBJ_INST1, OBJ_INST2, OBJ_INST3, OBJ_INST4, OBJ_NOBJ };
-#define APP_STORE_MAP {0xFC000u, 0xDC000u, 0xD4000u, 0xD6000u, 0xD8000u, 0xDA000u}
+/* the store: the app's settings (the controls, and which saved patches there are), the panel calibration (the
+ * platform's), and the saved patches: APP_USER_PATCHES of them, each a canvas cut into up to APP_USER_PARTS objects
+ * (as many as it fills: a canvas of few instruments takes one or two). The settings and the panel have A/B pairs at
+ * their offsets; the patches' objects share a pool of sectors in the data area (device/storage.c), so the flash a
+ * patch takes is what it holds. The pool's objects' entries in APP_STORE_MAP are not used (left 0) */
+#define APP_USER_PATCHES 16
+#define APP_USER_PARTS 4
+enum { OBJ_SETTINGS, OBJ_PANEL, OBJ_USER0, OBJ_NOBJ = OBJ_USER0 + APP_USER_PATCHES * APP_USER_PARTS };
+#define APP_STORE_MAP {0xFC000u, 0xDC000u}
+#define APP_STORE_POOL
+#define APP_STORE_POOL_BASE 0x97000u     /* the data area's start: 56 sectors, to 0xCEFFF */
+#define APP_STORE_POOL_N 56u
+#define APP_STORE_POOL_OLD 0u            /* nothing to move in: the pool is new */
+#define APP_STORE_POOL_OBJ0 OBJ_USER0
+#define APP_STORE_POOL_OBJN (APP_USER_PATCHES * APP_USER_PARTS)
 
 /* the contract: the platform calls these */
 void app_init(void);                     /* boot: the engine, then the saved settings (or defaults) */

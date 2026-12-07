@@ -7,13 +7,15 @@
  * patch, with the fields that act on it alone on its own canvas, and the fields
  * that span the patch (the reverb, shimmer, delay, chorus) on the master. Each
  * instrument's map is set so its sounds keep their pitches. Bells is the first
- * page this firmware played, made gentler. */
+ * page this firmware played, made gentler. Init is the blank canvas a new patch
+ * starts from: one FM instrument in the middle and nothing else, so it is
+ * silent until it is played or given a generator. */
 #ifndef G8_PRESETS_H
 #define G8_PRESETS_H
 
 #include "master.h"
 
-enum { G8_PRESET_CHOIR, G8_PRESET_AMBIENT, G8_PRESET_LOOPS, G8_PRESET_BELLS, G8_NPRESETS };
+enum { G8_PRESET_CHOIR, G8_PRESET_AMBIENT, G8_PRESET_LOOPS, G8_PRESET_BELLS, G8_PRESET_INIT, G8_NPRESETS };
 
 extern const char *const g8_preset_names[G8_NPRESETS];
 

@@ -19,7 +19,9 @@ There are 16 instrument slots and 8 master field slots. All instruments share on
 effects' buses. The header shows the audio render's load, average and peak.
 
 The first canvas is CHOIR, a slow cloud of drones and pads: an additive voice orbiting, two pads moving, and a
-drone, under a shimmer, a breathing filter and a chorus on the master.
+drone, under a shimmer, a breathing filter and a chorus on the master. INIT is the blank canvas a patch starts
+from: one FM instrument in the middle, silent until played. SAVE keeps the canvas as a patch, in one of 16 slots;
+PRESETS steps through the presets and then the saved patches.
 
 ### What there is
 
@@ -30,29 +32,36 @@ drone, under a shimmer, a breathing filter and a chorus on the master.
 | Transformers | PROB |
 | Map | XY |
 | Effects | FILTER (on what is inside it), REVERB, SHIMMER, CHORUS, DELAY (sends, by how deep inside a sound is) |
-| Presets | CHOIR, AMBIENT, LOOPS, BELLS (whole canvases) |
+| Presets | CHOIR, AMBIENT, LOOPS, BELLS, INIT (whole canvases) |
 
 ## Controls
 
 | Control | On the master | Inside an instrument |
 | --- | --- | --- |
-| SELECT | Step through the master's fields and instruments (in TYPE: every slot, empty ones too) | Step through its fields and sounds |
-| GLO | Go into the selected instrument | Back out to the master |
+| SELECT | Step through the layer's fields and instruments, then its **+** slot | Step through its fields and sounds, then the **+** slot |
+| GLO (tap) | Go into the selected instrument | Back out to the master |
+| GLO (hold) + ALGORITHM | What the selected thing is: an instrument's voice, a field's type within its role. On a **+** slot, make one. Turn past the first for NONE, which removes it | The same, for its sounds and fields |
 | ALGORITHM | Zoom: all of the canvas, half, close | The next or previous instrument |
-| PRESETS | Load the next or previous preset canvas, with its tempo and key | The same |
-| HOME | Place: K1 x, K2 y, K3 size, K4 ripple reach (an instrument) or first value (a field) | The same, for its fields and sounds |
-| EDIT | A field's values, or an instrument's first sound's values, four at a time; EDIT again shows the next four | A field's or sound's values |
+| PRESETS | The next or previous canvas: the presets, then the saved patches, with their tempo and key. With changes not saved, the first turn warns and a second leaves them | The same |
+| SAVE (tap) | Save the canvas: into the patch loaded, or from a preset into the first empty slot | The same |
+| SAVE (hold) + PRESETS | Pick the slot to save into (USER 1 to 16, empty or replacing), saved on letting go | The same |
+| HOME | Place: K1 x, K2 y, K3 size, K4 ripple reach (an instrument) or first value (a field). **+** adds an instrument | The same, for its fields and sounds. **+** adds a sound |
+| EDIT | A field's values, or an instrument's first sound's values, four at a time; EDIT again shows the next four. **+** adds an instrument | A field's or sound's values. **+** adds a sound |
 | ENV | An instrument's first sound's envelope | A sound's envelope |
-| ARP / SEQ | Master generators / transformers | Its generators / transformers |
-| SEL | K1 key, K2 scale, K3 tempo, K4 seed | K1 key, K2 scale, K3 lowest and K4 highest pitch of its map |
+| ARP / SEQ | Master generators / transformers. **+** adds one | Its generators / transformers. **+** adds one |
+| SEL | K1 key, K2 scale, K3 tempo, K4 seed | K1 key, K2 scale, K3 lowest and K4 highest pitch of its map. **+** adds a map |
 | LFO | Motion: K1 type, K2 beats per cycle, K3 size, K4 shape; LFO again: breathing (K1 depth, K2 beats) | The same |
-| FX | Master effects | Its own effects |
-| REC | K1: what the slot holds. An instrument slot takes its first sound's type, or NONE to remove it; an empty slot becomes a new instrument | K1: what the slot holds |
+| FX | Master effects. **+** adds one | Its own effects. **+** adds one |
 | Keys | Play the selected instrument's first sound | Play the selected sound |
 | PLAY | Start or stop the canvas (sustained sounds fade out) | |
+| REC | Kept for recording (not yet) | |
 | OCT- / OCT+ | Octave down / up | |
-| SAVE | Keep everything across power-off | |
 | MASTER | Volume | |
+
+A new patch from scratch: turn PRESETS to INIT, hold GLO and turn ALGORITHM to pick the instrument's voice, tap GLO to
+go inside, press FX and on **+** hold GLO and turn ALGORITHM for a filter, press ARP and do the same for a pulse,
+tap GLO to come out, press HOME, step to **+** and make a second instrument, press FX for a reverb on the master,
+then SAVE.
 
 An instrument's effects are inserts (the filter). The buses (reverb, shimmer, chorus, delay) are shared by every
 instrument, so they live on the master.

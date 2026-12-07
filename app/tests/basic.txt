@@ -2,7 +2,9 @@
 #   app/build/host/gener8_host app/tests/basic.txt OUTDIR
 # On the master: fields 0..7, instruments 8..23. Inside an instrument: fields 0..5, sounds 6..9.
 # The first canvas is Choir: master fields SHIMMER, FILTER, CHORUS; instruments ADDITIVE, PAD, PAD, DRONE.
-# Knob pages: 0 PLACE, 1 EDIT, 2 ENV, 3 GEN, 4 TRANS, 5 MAP + KEY, 6 MOTION, 7 BREATHE, 8 FX, 9 TYPE.
+# Knob pages: 0 PLACE, 1 EDIT, 2 ENV, 3 GEN, 4 TRANS, 5 MAP + KEY, 6 MOTION, 7 BREATHE, 8 FX.
+# Canvases PRESETS steps through: 0 CHOIR, 1 AMBIENT, 2 LOOPS, 3 BELLS, 4 INIT, then the saved patches, 5 = USER 1.
+# Field types: 0 PULSE, 1 PROBABILITY, 2 XY, 3 ARP, 4 DRIFT, 5 FILTER, 6 REVERB, ... Voices: 0 FM, 1 SUB, 2 DRONE, 3 PAD.
 wait 600
 shot boot.png
 expect view 0
@@ -14,6 +16,7 @@ expect tempo 50
 expect fields 3
 expect sounds 4
 expect zoom 1
+expect saved 0
 # Choir plays itself without a note: sustained sounds that fade in and move
 wait 6000
 expect notes 0
@@ -64,23 +67,27 @@ shot zoom-close.png
 turn ALGO -1
 wait 50
 expect zoom 1
-# REC: what a slot holds. Instrument 5 is empty; K1 makes it an FM instrument, then a SUB
-tap REC
-wait 30
-expect mode 9
+# HOME's list ends with its + slot: a new instrument, in instrument slot 5
 turn SELECT 4
 wait 30
 expect sel 12
 expect type -1
-turn K1 1
+shot add-instrument.png
+# GLO held, ALGORITHM picks its voice: FM makes it, then SUB. Letting go of GLO does not go in
+press GLO
+turn ALGO 1
 wait 100
 expect type 0
 expect sounds 5
-turn K1 1
+turn ALGO 1
 wait 100
 expect type 1
+release GLO
+wait 30
+expect view 0
+expect dirty 1
 shot new-instrument.png
-# GLO goes inside it: its own canvas, a map and its SUB
+# GLO tapped goes inside it: its own canvas, a map and its SUB
 tap GLO
 wait 30
 expect view 1
@@ -116,20 +123,56 @@ expect voices 1
 key 7 up
 wait 1500
 expect inotes5 1
-# its own fields: an empty field slot becomes a pulse (an instrument's effects are inserts; buses are the master's),
-# and the pulse plays the SUB
-tap REC
+# FX inside: there is none yet, so FX goes to its + slot; GLO held and ALGORITHM make a filter, the one effect an
+# instrument has of its own (the buses are the master's), so turning further leaves it a filter
+tap FX
 wait 30
-turn SELECT -5
-wait 30
+expect mode 8
 expect sel 1
-turn K1 1
+expect type -1
+shot add-effect.png
+press GLO
+turn ALGO 1
 wait 100
-expect type 0
+expect type 5
+turn ALGO 1
+wait 100
+expect type 5
+release GLO
+wait 30
 expect fields 2
+expect view 1
+# ARP: + makes a generator, a pulse, and it plays the SUB
+tap ARP
+wait 30
+expect mode 3
+expect sel 2
+press GLO
+turn ALGO 1
+wait 100
+release GLO
+wait 30
+expect type 0
+expect fields 3
 wait 4000
 expect inotes5 6
 shot inside-playing.png
+# EDIT inside: past its fields and sounds, + adds another sound to the same instrument; four detents: FM, SUB,
+# DRONE, PAD
+tap EDIT
+wait 30
+expect sel 2
+turn SELECT 2
+wait 30
+expect sel 7
+expect type -1
+press GLO
+turn ALGO 4
+wait 100
+release GLO
+wait 30
+expect type 3
+expect sounds 2
 # ALGORITHM inside steps to the next instrument that has a sound, and back
 turn ALGO 1
 wait 50
@@ -143,7 +186,98 @@ tap GLO
 wait 30
 expect view 0
 expect sel 12
-# PRESETS loads a whole canvas, its tempo and key with it
+# FX on the master: past its three effects, + makes a master effect: FILTER, then REVERB
+tap FX
+wait 30
+turn SELECT -1
+wait 30
+expect sel 3
+expect type -1
+press GLO
+turn ALGO 2
+wait 100
+release GLO
+wait 30
+expect type 6
+expect fields 4
+# SAVE on a preset: the canvas into the first empty slot, USER 1, which is now what is loaded
+tap SAVE
+wait 200
+expect saved 1
+expect preset 5
+expect dirty 0
+# a change, then SAVE held and PRESETS turned: into USER 2 instead
+tap SEL
+wait 30
+expect mode 5
+turn K3 10
+wait 50
+expect tempo 60
+expect dirty 1
+press SAVE
+wait 30
+expect save_to 0
+turn PRESET 1
+wait 30
+expect save_to 1
+release SAVE
+wait 200
+expect saved 2
+expect preset 6
+expect dirty 0
+# INIT: the blank canvas a patch starts from, one FM instrument, silent until played
+turn PRESET -2
+wait 300
+expect preset 4
+expect tempo 100
+expect fields 0
+expect sounds 1
+# (what is heard at first is the last canvas's reverb dying away: no voice plays)
+wait 2500
+expect voices 0
+key 7 down 100
+wait 40
+expect voices 1
+expect audible 1
+key 7 up
+wait 300
+shot init.png
+# USER 2 again, from the flash: its tempo, fields and instruments
+turn PRESET 2
+wait 300
+expect preset 6
+expect tempo 60
+expect fields 4
+expect sounds 5
+wait 2000
+expect audible 1
+shot user2.png
+# saved, the canvas survives a restart
+reboot
+wait 600
+expect preset 6
+expect saved 2
+expect tempo 60
+expect fields 4
+expect sounds 5
+expect view 0
+wait 2000
+expect audible 1
+# a change not saved: the first turn of PRESETS only warns, the second leaves it
+tap SEL
+wait 30
+turn K3 1
+wait 50
+expect dirty 1
+turn PRESET 1
+wait 300
+expect preset 6
+turn PRESET 1
+wait 300
+expect preset 0
+expect tempo 50
+expect dirty 0
+# the other presets load whole canvases, their tempo and key with them
 turn PRESET 1
 wait 300
 expect preset 1
@@ -165,36 +299,15 @@ expect preset 3
 expect tempo 72
 wait 3000
 shot bells.png
-turn PRESET 1
-wait 300
-expect preset 0
-expect tempo 50
-expect fields 3
-expect sounds 4
-# SEL on the master: the key, the tempo and the seed
-tap SEL
+# REC is kept for recording: it changes nothing
+tap REC
 wait 30
-expect mode 5
-turn K3 10
-wait 50
-expect tempo 60
-# saved, the canvas survives a restart
-tap SAVE
-wait 200
+expect preset 3
 expect dirty 0
-reboot
-wait 600
-expect tempo 60
-expect mode 5
-expect view 0
-expect preset 0
-expect sounds 4
-wait 3000
-expect audible 1
 # PLAY stops it: the sustained sounds fade out, and only the reverb's tail is left
 tap PLAY
 wait 30
 expect running 0
-wait 3000
+wait 8000
 expect voices 0
-shot after-reboot.png
+shot stopped.png

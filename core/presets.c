@@ -3,7 +3,7 @@
 #include "presets.h"
 #include "music.h"
 
-const char *const g8_preset_names[G8_NPRESETS] = {"CHOIR", "AMBIENT", "LOOPS", "BELLS"};
+const char *const g8_preset_names[G8_NPRESETS] = {"CHOIR", "AMBIENT", "LOOPS", "BELLS", "INIT"};
 
 enum { SC_MAJOR = 0, SC_LYDIAN = 1, SC_MAJ_PENT = 6 };
 
@@ -203,6 +203,15 @@ static void bells(g8_master_patch *mp)
     SOUND(&b, 0, "DRONE", 60.0f, -200.0f, 48.0f, 400.0f, 6.0f, 8.0f, 0.6f);
 }
 
+/* one FM instrument in the middle of the master, its map and its sound at its centre */
+static void init(g8_master_patch *mp)
+{
+    g8_patch *p = g8_inst_new(mp, 0, 0.0f, 0.0f);
+    g8_patch_sound(p, 0, g8_sound_type_find("FM"), 101, 0.0f, 0.0f, 0);
+    mp->tempo = 100.0f;
+    mp->root = 0;
+}
+
 void g8_preset_load(g8_master_patch *mp, int i)
 {
     g8_master_clear(mp);
@@ -215,6 +224,9 @@ void g8_preset_load(g8_master_patch *mp, int i)
         break;
     case G8_PRESET_BELLS:
         bells(mp);
+        break;
+    case G8_PRESET_INIT:
+        init(mp);
         break;
     default:
         choir(mp);
