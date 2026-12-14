@@ -318,7 +318,7 @@ static void requests(void)               /* audio interrupt, before the block */
         req_kind = REQ_NONE;
 }
 
-static float out_l[APP_BLOCK], out_r[APP_BLOCK];
+static float mix_l[APP_BLOCK], mix_r[APP_BLOCK];
 static float gain_now;                   /* glides to MASTER: no step at a block's edge */
 
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
@@ -339,15 +339,15 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         return;
     }
     eng.running = set.running;
-    g8_master_render(&eng, out_l, out_r, n);
+    g8_master_render(&eng, mix_l, mix_r, n);
     for (i = 0; i < n; i++) {
-        float a = out_l[i] < 0.0f ? -out_l[i] : out_l[i], b = out_r[i] < 0.0f ? -out_r[i] : out_r[i];
+        float a = mix_l[i] < 0.0f ? -mix_l[i] : mix_l[i], b = mix_r[i] < 0.0f ? -mix_r[i] : mix_r[i];
         uint32_t q = (uint32_t)((a > b ? a : b) * 1000.0f);
         if (q > out_peak)
             out_peak = q;
         gain_now += (gain - gain_now) * 0.004f;
-        lr[2 * i] = (int32_t)(out_l[i] * gain_now);
-        lr[2 * i + 1] = (int32_t)(out_r[i] * gain_now);
+        lr[2 * i] = (int32_t)(mix_l[i] * gain_now);
+        lr[2 * i + 1] = (int32_t)(mix_r[i] * gain_now);
     }
     voices_now = g8_pool_active(&eng.pool);
     for (i = 0; i < G8_INSTRUMENTS; i++)
@@ -1854,7 +1854,7 @@ static void poly(int32_t cx, int32_t cy, int32_t r, int n, uint16_t c)
     }
 }
 
-static void ring(int32_t cx, int32_t cy, int32_t r, uint16_t c)
+static void draw_ring(int32_t cx, int32_t cy, int32_t r, uint16_t c)
 {
     int32_t x = r, y = 0, err = 1 - r;
     if (r <= 0) {
@@ -2121,9 +2121,9 @@ static void draw_fields(int n, int editing)
             int32_t r = (int32_t)(w * 0.5f * vs);
             /* a bus's field is often bigger than the canvas: fainter, so it tints without hiding */
             disc(sx(x), sy(y), r, mix(C_BG, c, sel ? 40u : ft->bus ? 12u : 22u));
-            ring(sx(x), sy(y), r, sel ? c : mix(C_BG, c, 140u));
+            draw_ring(sx(x), sy(y), r, sel ? c : mix(C_BG, c, 140u));
             if (sel)
-                ring(sx(x), sy(y), r - 1, c);
+                draw_ring(sx(x), sy(y), r - 1, c);
             if (ft->schedule == g8_field_pulse.schedule)
                 draw_pulse(f, sx(x), sy(y), r, c, step);
             else if (ft == &g8_field_turing || ft == &g8_field_pendulum || ft == &g8_field_flock)
@@ -2162,7 +2162,7 @@ static void sound_glyph(int type, int32_t cx, int32_t cy, int32_t r, uint16_t fi
 static void draw_add(int32_t cx, int32_t cy)
 {
     uint16_t c = obj_colour(SEL);
-    ring(cx, cy, 8, c);
+    draw_ring(cx, cy, 8, c);
     cv_rect(cx - 4, cy, 9, 1, c);
     cv_rect(cx, cy - 4, 1, 9, c);
 }
@@ -2240,7 +2240,7 @@ static void draw_page(void)
         rad = g8_page_ripple_radius(&CUR, sample - r->born);
         if (rad > r->max_r || rad < 0.0f)
             continue;
-        ring(sx(r->x), sy(r->y), (int32_t)(rad * SCALE),
+        draw_ring(sx(r->x), sy(r->y), (int32_t)(rad * SCALE),
              mix(C_BG, SOUND_COLOUR[r->emitter % G8_PAGE_SOUNDS],
                  (uint32_t)((1.0f - rad / r->max_r) * (0.35f + 0.65f * r->vel) * 230.0f)));
     }
@@ -2261,9 +2261,9 @@ static void draw_page(void)
         glow = (g8_sound_types[s->type]->flags & G8_SOUND_SUSTAINED) ? CUR.srt[i].sus_level : 1.0f;
         sound_glyph(s->type, cx, cy, r, mix(C_BG, c, (uint32_t)((90.0f + 60.0f * glow) + ui.swell[i] * 106.0f)));
         if (SEL == PF + i && editing)
-            ring(cx, cy, r + 3, C_INK);
+            draw_ring(cx, cy, r + 3, C_INK);
         else if (set.key_sound == i)
-            ring(cx, cy, r + 2, mix(C_BG, c, 90u));
+            draw_ring(cx, cy, r + 2, mix(C_BG, c, 90u));
     }
     if (is_add(SEL, set.mode))           /* a + slot: where the new thing will appear */
         draw_add(sx(0.0f), sy(0.0f));
@@ -2323,7 +2323,7 @@ static void draw_master(void)
         rad = (float)(sample - r->born) * G8_RIPPLE_SPEED * mp.tempo / (60.0f * APP_SR);
         if (rad > r->max_r)
             continue;
-        ring(sx(r->x), sy(r->y), (int32_t)(rad * vs),
+        draw_ring(sx(r->x), sy(r->y), (int32_t)(rad * vs),
              mix(C_BG, INST_COLOUR[r->emitter % G8_INSTRUMENTS],
                  (uint32_t)((1.0f - rad / r->max_r) * (0.35f + 0.65f * r->vel) * 220.0f)));
     }
@@ -2353,9 +2353,9 @@ static void draw_master(void)
             k++;
         }
         if (SEL == o && editing)
-            ring(cx, cy, r + 3, C_INK);
+            draw_ring(cx, cy, r + 3, C_INK);
         else if (set.inst == i)
-            ring(cx, cy, r + 2, mix(C_BG, c, 90u));
+            draw_ring(cx, cy, r + 2, mix(C_BG, c, 90u));
     }
     if (is_add(SEL, set.mode))           /* a + slot: where the new thing will appear */
         draw_add(sx(cam_x), sy(cam_y));
