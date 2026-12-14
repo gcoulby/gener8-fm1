@@ -16,7 +16,7 @@ static void cutoff_text(const float *h, char *b)
     g8_text_cat(b, "HZ");
 }
 
-static void insert(const float *h, float depth, float *st, float *l, float *r, uint32_t n, float sr)
+G8_HOT static void insert(const float *h, float depth, float *st, float *l, float *r, uint32_t n, float sr)
 {
     g8_svf f;
     uint32_t k;

@@ -458,7 +458,7 @@ void g8_master_render(g8_master *m, float *l, float *r, uint32_t n)
 {
     g8_master_patch *mp = m->mp;
     float whole;
-    uint32_t k;
+    uint32_t k, t = g8_prof_now(m->work);
     int i;
     if (n > G8_BLOCK_MAX)
         n = G8_BLOCK_MAX;
@@ -481,10 +481,12 @@ void g8_master_render(g8_master *m, float *l, float *r, uint32_t n)
         p->seed = mp->seed + (uint32_t)i * 7919u;   /* each instrument its own choices */
         m->page[i].running = m->running;
     }
+    g8_fx_begin(m->work);
     poses(m);
     due(m);
     generate(m);
     arrivals(m);
+    g8_prof_mark(m->work, G8_PROF_NOTES, &t);
     for (k = 0; k < n; k++)
         l[k] = r[k] = 0.0f;
     for (i = 0; i < G8_INSTRUMENTS; i++) {
@@ -496,12 +498,14 @@ void g8_master_render(g8_master *m, float *l, float *r, uint32_t n)
             continue;
         }
         g8_page_mix(pg, m->l, m->r, n);
+        t = g8_prof_now(m->work);
         place(m, i, l, r, n);
+        g8_prof_mark(m->work, G8_PROF_MIX, &t);
         if (pg->out && pg->out_chain < G8_MAX_CHAIN && mp->place[i].reach > 0.0f)
             g8_ripple_start(g8_ripple_slot(m->rip, G8_MASTER_RIPPLES), ip->x, ip->y, pg->out_at,
                             mp->place[i].reach * ip->w, pg->out_vel, i, pg->out_chain);
     }
-    g8_fx_run(m->work, l, r, n, m->sr, mp->tempo);
+    g8_fx_end(m->work, l, r, n, m->sr, mp->tempo);
     g8_master_out(l, r, n);
     m->sample += n;
     m->tfrac += m->len;

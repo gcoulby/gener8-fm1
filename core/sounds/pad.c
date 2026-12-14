@@ -57,7 +57,7 @@ static void accent(g8_sus *v, float vel)
     v->s[S_ATTACKING] = 1.0f;
 }
 
-static void render(g8_sus *v, const float *c, const g8_mod *m, float *l, float *r, uint32_t n)
+G8_HOT static void render(g8_sus *v, const float *c, const g8_mod *m, float *l, float *r, uint32_t n)
 {
     float sr = v->sr, secs = (float)v->t / sr, pitch = v->s[S_PITCH], spread = c[C_DETUNE];
     float dt[N], *ph = &v->s[S_PH];

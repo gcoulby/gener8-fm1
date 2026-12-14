@@ -16,7 +16,10 @@ an instrument it reaches plays. Inside an instrument, ripples run from sound to 
 (drone, pad, additive) need no notes at all: they sound while the canvas runs, and a note only accents them.
 
 There are 16 instrument slots and 8 master field slots. All instruments share one voice pool (16 voices) and the
-effects' buses. The header shows the audio render's load, average and peak.
+effects' buses. The header shows the audio render's load, average and peak. When it runs high, fewer voices may sound
+at once: the master's footer shows the voices sounding and the limit (amber when lowered), then where each block's
+time goes, in %: N fields and notes, V voices, S sustained sounds, M mixing, B the effects' buses (`*`: on the second
+core, which runs them a block behind).
 
 The first canvas is CHOIR, a slow cloud of drones and pads: an additive voice orbiting, two pads moving, and a
 drone, under a shimmer, a breathing filter and a chorus on the master. INIT is the blank canvas a patch starts

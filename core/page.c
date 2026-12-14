@@ -968,7 +968,7 @@ void g8_page_mix(g8_page *pg, float *l, float *r, uint32_t n)
     struct g8_work *w = pg->work;
     uint8_t active[G8_PAGE_SOUNDS] = {0};
     float whole;
-    uint32_t pos = 0, k;
+    uint32_t pos = 0, k, t = g8_prof_now(w);
     int i, ei = 0;
     if (n > G8_BLOCK_MAX)
         n = G8_BLOCK_MAX;
@@ -991,6 +991,7 @@ void g8_page_mix(g8_page *pg, float *l, float *r, uint32_t n)
     ripple_arrivals(pg, n);
     hits(pg);
     transform_and_sort(pg, n);
+    g8_prof_mark(w, G8_PROF_NOTES, &t);
 
     for (k = 0; k < n; k++)
         l[k] = r[k] = 0.0f;
@@ -1029,8 +1030,11 @@ void g8_page_mix(g8_page *pg, float *l, float *r, uint32_t n)
         pos = next;
     }
     w->nev = 0;
+    g8_prof_mark(w, G8_PROF_VOICES, &t);
     sustained(pg, n, active);
+    g8_prof_mark(w, G8_PROF_SUSTAINED, &t);
     finish(pg, l, r, n, active);
+    g8_prof_mark(w, G8_PROF_MIX, &t);
     pg->sample += n;
     pg->tfrac += pg->len;
     whole = (float)g8_floor_i(pg->tfrac);

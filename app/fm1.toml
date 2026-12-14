@@ -4,9 +4,12 @@ id_prefix = "FM-1_83"          # package identity: dev FM-1_8300, releases FM-1_
 usb_manufacturer = "GENER8"
 usb_product = "GENER8 FM-1"
 ble = false                    # no Bluetooth
+cpu2 = true                    # the second core runs the master's buses (reverb, shimmer, chorus, delay)
+cpu2_fallback = true           # if it fails, one core from then on, instead of a restart
 ram_layout = "packed"          # RAM code, data and the pool in one budget: the buses' delay lines need the room
 include = ["../core"]          # the engine core (core/: plain C99, no FM-1)
 o2 = ["../core/*.c", "../core/fields/*.c", "../core/sounds/*.c"]           # the engine at -O2, compiled apart
+o2_include = ["g8_hot.h"]      # before each engine unit: its per-sample DSP in RAM code
 words = "words.tsv"
 # the site
 tagline = "generative music where layout is the patch"

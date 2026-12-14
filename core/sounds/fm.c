@@ -49,7 +49,7 @@ static void note_off(g8_voice *v)
         v->stage = RELEASE;
 }
 
-static void render(g8_voice *v, const float *c, float *out, float *r, uint32_t n)
+G8_HOT static void render(g8_voice *v, const float *c, float *out, float *r, uint32_t n)
 {
     float ratio = c[C_RATIO], index = c[C_INDEX], ifloor = c[C_IFLOOR], sustain = c[C_SUSTAIN];
     float ainc = c[C_AINC], idc = c[C_IDC], dc = c[C_DC], rc = c[C_RC];

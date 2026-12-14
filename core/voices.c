@@ -21,26 +21,13 @@ float g8_param_u(const g8_param_spec *s, float value)
     return g8_clampf(u, 0.0f, 1.0f);
 }
 
-void g8_svf_set(g8_svf *f, float hz, float res, float sr)
-{
-    float fc = g8_clampf(hz, 20.0f, sr * 0.45f);
-    float g = g8_tan_turns(fc / (2.0f * sr));
-    float k = 2.0f - 1.96f * g8_clampf(res, 0.0f, 1.0f);
-    f->a1 = 1.0f / (1.0f + g * (g + k));
-    f->a2 = g * f->a1;
-    f->a3 = g * f->a2;
-}
-
-float g8_sus_glide(uint32_t n, float sr) { return 1.0f - g8_exp2(-0.0291463f * 375.0f * (float)n / sr); }
-
 float g8_rate48(float k, float sr) { return g8_exp2(g8_log2(k) * 48000.0f / sr); }
-
-float g8_sus_noise(const g8_sus *v, uint32_t stream, float t) { return g8_noise1(v->seed, v->id, stream, t); }
 
 void g8_pool_init(g8_pool *p, int cap)
 {
     int i;
     p->cap = (uint8_t)(cap < 1 ? 1 : cap > G8_POOL_MAX ? G8_POOL_MAX : cap);
+    p->limit = p->cap;
     p->clock = 0;
     for (i = 0; i < G8_POOL_MAX; i++) {
         g8_voice *v = &p->v[i];
@@ -57,21 +44,37 @@ g8_voice *g8_pool_pick(g8_pool *p)
 {
     g8_voice *best = 0;
     int i;
-    for (i = 0; i < p->cap; i++)
-        if (!p->v[i].stage)
-            return &p->v[i];
+    if (g8_pool_active(p) < p->limit)
+        for (i = 0; i < p->cap; i++)
+            if (!p->v[i].stage)
+                return &p->v[i];
     for (i = 0; i < p->cap; i++) {
         g8_voice *v = &p->v[i];
-        if (!v->gate && (!best || v->level < best->level))
+        if (v->stage && !v->gate && (!best || v->level < best->level))
             best = v;
     }
     if (best)
         return best;
-    best = &p->v[0];
-    for (i = 1; i < p->cap; i++)
-        if (p->v[i].age < best->age)
+    for (i = 0; i < p->cap; i++)
+        if (p->v[i].stage && (!best || p->v[i].age < best->age))
             best = &p->v[i];
-    return best;
+    return best ? best : &p->v[0];
+}
+
+void g8_pool_limit(g8_pool *p, int n)
+{
+    int i, over;
+    p->limit = (uint8_t)(n < 1 ? 1 : n > p->cap ? p->cap : n);
+    over = g8_pool_active(p) - p->limit;
+    for (i = 0; i < p->cap && over > 0; i++) {
+        g8_voice *v = &p->v[i];
+        if (v->stage && !v->gate && v->level < 0.02f) {
+            v->stage = 0;
+            v->level = 0.0f;
+            v->note = -1.0f;
+            over--;
+        }
+    }
 }
 
 void g8_pool_start(g8_pool *p, g8_voice *v, const g8_sound_type *t, const float *coef, float sr, int owner,

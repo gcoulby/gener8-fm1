@@ -18,6 +18,9 @@
 
 #include <stdint.h>
 
+#include "g8math.h"
+#include "rand.h"
+
 #define G8_MAX_PARAMS 12
 #define G8_SOUND_COEFS 16
 #define G8_VOICE_STATE 16
@@ -103,12 +106,15 @@ int g8_sound_type_find(const char *name);
 typedef struct {
     g8_voice v[G8_POOL_MAX];
     uint8_t cap;       /* voices in use, at most G8_POOL_MAX */
+    uint8_t limit;     /* at most this many sound at once: a new note past it steals (the CPU governor sets it) */
     uint32_t clock;
 } g8_pool;
 
 void g8_pool_init(g8_pool *p, int cap);
-/* A free voice, else the quietest released one, else the oldest. */
+/* A free voice while fewer than the limit sound, else the quietest released one, else the oldest. */
 g8_voice *g8_pool_pick(g8_pool *p);
+/* Sets how many voices may sound at once (1 .. cap); over it, released voices that are almost silent stop now */
+void g8_pool_limit(g8_pool *p, int n);
 /* Starts a note on a voice from g8_pool_pick. */
 void g8_pool_start(g8_pool *p, g8_voice *v, const g8_sound_type *t, const float *coef, float sr, int owner,
                    float note, float vel);
@@ -120,7 +126,7 @@ int g8_pool_active(const g8_pool *p);
 /* Shared pieces for the types' voices */
 
 /* PolyBLEP band-limited sawtooth and square, phase in [0, 1), dt = Hz / sr. As Gener8's src/core/dsp/blep.ts. */
-static inline float g8_polyblep(float t, float dt)
+G8_INLINE float g8_polyblep(float t, float dt)
 {
     if (t < dt) {
         t /= dt;
@@ -133,9 +139,9 @@ static inline float g8_polyblep(float t, float dt)
     return 0.0f;
 }
 
-static inline float g8_saw(float ph, float dt) { return 2.0f * ph - 1.0f - g8_polyblep(ph, dt); }
+G8_INLINE float g8_saw(float ph, float dt) { return 2.0f * ph - 1.0f - g8_polyblep(ph, dt); }
 
-static inline float g8_square(float ph, float dt)
+G8_INLINE float g8_square(float ph, float dt)
 {
     float h = ph + 0.5f;
     if (h >= 1.0f)
@@ -149,10 +155,18 @@ typedef struct {
 } g8_svf;
 
 /* res in [0, 1): 0 is about Butterworth, near 1 it rings */
-void g8_svf_set(g8_svf *f, float hz, float res, float sr);
+G8_INLINE void g8_svf_set(g8_svf *f, float hz, float res, float sr)
+{
+    float fc = g8_clampf(hz, 20.0f, sr * 0.45f);
+    float g = g8_tan_turns(fc / (2.0f * sr));
+    float k = 2.0f - 1.96f * g8_clampf(res, 0.0f, 1.0f);
+    f->a1 = 1.0f / (1.0f + g * (g + k));
+    f->a2 = g * f->a1;
+    f->a3 = g * f->a2;
+}
 
 /* Lowpass; st is the filter's two states */
-static inline float g8_svf_lp(const g8_svf *f, float *st, float x)
+G8_INLINE float g8_svf_lp(const g8_svf *f, float *st, float x)
 {
     float v3 = x - st[1];
     float v1 = f->a1 * st[0] + f->a2 * v3;
@@ -164,12 +178,15 @@ static inline float g8_svf_lp(const g8_svf *f, float *st, float x)
 
 /* How far a sustained voice's pitch glides towards a new note in a block of n samples: Gener8's 2% every
  * 128 samples at 48 kHz */
-float g8_sus_glide(uint32_t n, float sr);
+G8_INLINE float g8_sus_glide(uint32_t n, float sr) { return 1.0f - g8_exp2(-0.0291463f * 375.0f * (float)n / sr); }
 
 /* A per-sample coefficient k at 48 kHz, as the same rate of change at sr: k^(48000 / sr) */
 float g8_rate48(float k, float sr);
 
 /* Gener8's slow seeded wander for a sustained voice: value noise in [-1, 1] on stream at time t */
-float g8_sus_noise(const g8_sus *v, uint32_t stream, float t);
+G8_INLINE float g8_sus_noise(const g8_sus *v, uint32_t stream, float t)
+{
+    return g8_noise1(v->seed, v->id, stream, t);
+}
 
 #endif

@@ -831,6 +831,60 @@ static void test_presets(void)
     }
 }
 
+/* The master's buses as a job for another core: a stand-in that runs it the moment it is handed over (before this
+ * block's sends exist) renders exactly what running it at the block's end does, so it reads nothing the block makes */
+static int fake_cpu2_run(void)
+{
+    g8_fx_job(&work);
+    return 1;
+}
+static int fake_cpu2_wait(void) { return 0; }
+
+static void test_cpu2_buses(void)
+{
+    master_log g;
+    float pk;
+    int most, i;
+    uint32_t h[2];
+    printf("buses on another core\n");
+    for (i = 0; i < 2; i++) {
+        work.cpu2_run = i ? fake_cpu2_run : 0;
+        work.cpu2_wait = i ? fake_cpu2_wait : 0;
+        g8_preset_load(&mpatch, G8_PRESET_AMBIENT);
+        h[i] = render_master(10.0f, &g, &pk, &most, 1, 0.0f, 0);
+    }
+    work.cpu2_run = 0;
+    work.cpu2_wait = 0;
+    check(h[0] == h[1], "the buses sound the same run on another core as here");
+}
+
+/* the CPU governor's limit: a busy preset with only four voices allowed never sounds more, and still plays */
+static void test_voice_limit(void)
+{
+    float l[BLOCK], r[BLOCK], pk = 0.0f;
+    int b, most = 0, k;
+    printf("voice limit\n");
+    g8_preset_load(&mpatch, G8_PRESET_GEARS);
+    g8_master_init(&master, &mpatch, SR, &work);
+    g8_fx_silence(&work);
+    for (b = 0; b < (int)(10.0f * SR / BLOCK); b++) {
+        int a;
+        g8_pool_limit(&master.pool, b < 300 ? 16 : 4);
+        g8_master_render(&master, l, r, BLOCK);
+        a = g8_pool_active(&master.pool);
+        if (b >= 600 && a > most)   /* a second and more after the limit fell: the old voices have gone */
+            most = a;
+        for (k = 0; k < (int)BLOCK; k++)
+            if (!(fabsf(l[k]) <= 1.0f))
+                pk = 2.0f;
+            else if (fabsf(l[k]) > pk)
+                pk = fabsf(l[k]);
+    }
+    printf("  GEARS at four voices: %d at most, peak %.3f\n", most, pk);
+    check(most <= 4, "the voice limit holds");
+    check(pk > 0.05f && pk <= 1.0f, "and it still sounds, within full scale");
+}
+
 static int compare_golden(const char *path, int update)
 {
     FILE *f;
@@ -1136,6 +1190,8 @@ int main(int argc, char **argv)
     test_engine();
     test_master();
     test_presets();
+    test_voice_limit();
+    test_cpu2_buses();
     test_fields();
     failures += compare_golden(golden, update);
     printf(failures ? "core: %d FAILED\n" : "core: all passed\n", failures);

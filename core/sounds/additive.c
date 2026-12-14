@@ -54,7 +54,7 @@ static void accent(g8_sus *v, float vel)
         v->s[S_GLOWPK] = vel;
 }
 
-static void render(g8_sus *v, const float *c, const g8_mod *m, float *l, float *r, uint32_t n)
+G8_HOT static void render(g8_sus *v, const float *c, const g8_mod *m, float *l, float *r, uint32_t n)
 {
     float sr = v->sr, secs = (float)v->t / sr, pitch = v->s[S_PITCH], hz, tilt, norm = 0.0f, g, inv = 1.0f / (float)n;
     float amp[MAXP + 1], prev[MAXP + 1];

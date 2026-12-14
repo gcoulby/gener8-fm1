@@ -182,6 +182,54 @@ static void midi_in(void)                /* audio interrupt: what came in over U
 static volatile uint32_t load_avg_q8;    /* average, x256 */
 static volatile uint32_t load_peak;      /* the highest since the screen last took it */
 static volatile uint32_t load_peak_all;  /* the highest since boot */
+/* The governor: how many voices may sound at once, from what the last blocks cost. Over 80 % of a block it takes
+ * voices away, quickly over 90 %; under 65 % for a while it gives them back, one at a time */
+#define GOV_MIN 4
+static uint8_t gov_limit = G8_MASTER_VOICES;
+static uint16_t gov_calm, gov_wait;
+/* each part's share of a block (fields and notes, voices, sustained sounds, mix, buses), tenths of %, x256 */
+static volatile uint32_t part_q8[G8_PROF_N];
+
+static uint32_t prof_clock(void) { return plat_ticks24(); }
+
+/* the second core runs the master's buses, a block behind, while the first makes the block */
+static uint8_t two_cores;
+static void bus_job(uint32_t arg)
+{
+    (void)arg;
+    g8_fx_job(&work);
+}
+static int cpu2_run(void) { return plat_cpu2_on() && plat_cpu2_run(bus_job, 0); }
+static int cpu2_wait(void) { return plat_cpu2_wait(); }
+
+static void govern(uint32_t cost, uint32_t budget)
+{
+    int i, active = g8_pool_active(&eng.pool), lim = gov_limit < active ? gov_limit : active;
+    for (i = 0; i < G8_PROF_N; i++) {
+        uint32_t c = work.prof[i] * 1000u / (budget ? budget : 1u);
+        part_q8[i] = part_q8[i] - (part_q8[i] >> 6) + (c << 2);
+        work.prof[i] = 0;
+    }
+    if (gov_wait)
+        gov_wait--;
+    if (cost > 900u && !gov_wait) {
+        gov_limit = (uint8_t)(lim - 2 > GOV_MIN ? lim - 2 : GOV_MIN);
+        gov_calm = 0;
+        gov_wait = 4;
+    } else if (cost > 800u && !gov_wait) {
+        gov_limit = (uint8_t)(lim - 1 > GOV_MIN ? lim - 1 : GOV_MIN);
+        gov_calm = 0;
+        gov_wait = 8;
+    } else if (cost < 650u) {
+        if (++gov_calm >= 86u && gov_limit < G8_MASTER_VOICES) {   /* half a second calm: one more */
+            gov_limit++;
+            gov_calm = 0;
+        }
+    } else {
+        gov_calm = 0;
+    }
+    g8_pool_limit(&eng.pool, gov_limit);
+}
 static volatile int32_t voices_now;
 static volatile uint32_t notes_total;
 static volatile uint32_t out_peak;       /* the output's peak since the last look, x1000 */
@@ -314,6 +362,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         load_peak = cost;
     if (cost > load_peak_all)
         load_peak_all = cost;
+    govern(cost, budget);
 }
 
 void app_panic(void)
@@ -1186,6 +1235,12 @@ void app_init(void)
 {
     g8_math_init();
     settings_load();
+    work.clock = prof_clock;
+    if (plat_cpu2_set(1) == 0) {   /* else one core: the buses run on this one */
+        two_cores = 1;
+        work.cpu2_run = cpu2_run;
+        work.cpu2_wait = cpu2_wait;
+    }
     g8_master_init(&eng, &mp, APP_SR, &work);
     eng.running = set.running;
     keys_to = set.key_sound;
@@ -2115,11 +2170,23 @@ static void draw_add(int32_t cx, int32_t cy)
 /* the footer: voices in use, and the tempo and key */
 static void draw_footer(void)
 {
-    char t[24];
+    static const char LETTER[G8_PROF_N] = {'N', 'V', 'S', 'M', 'B'};
+    char t[40];
+    int i;
     uint_text((uint32_t)voices_now, t);
     text_cat(t, "/");
-    uint_cat(t, G8_MASTER_VOICES);
-    cv_text(8, PAGE_H - 13, &FONT_XS, t, C_INK_DIM);
+    uint_cat(t, gov_limit);
+    cv_text(8, PAGE_H - 13, &FONT_XS, t, gov_limit < G8_MASTER_VOICES ? C_WARN : C_INK_DIM);
+    t[0] = 0;   /* where the render's time goes: each part's % of a block */
+    for (i = 0; i < G8_PROF_N; i++) {
+        char c[2] = {LETTER[i], 0};
+        text_cat(t, c);
+        uint_cat(t, (part_q8[i] >> 8) / 10u);
+        text_cat(t, i + 1 < G8_PROF_N ? " " : "");
+    }
+    if (two_cores && plat_cpu2_on())   /* the buses' share is the second core's */
+        text_cat(t, "*");
+    cv_text(44, PAGE_H - 13, &FONT_XS, t, C_INK_DIM);
     t[0] = 0;
     text_cat(t, set.running ? "" : "STOP ");
     uint_cat(t, (uint32_t)(mp.tempo + 0.5f));

@@ -5,6 +5,8 @@
  * src/core/dsp/delay.ts (MIT, Copyright (c) 2026 Graham Coulby), sized for the
  * FM-1: the reverb's lines are 1.35 times Gener8's base lengths (Gener8 uses
  * 2.1 at 48 kHz), and the delay keeps its lines at a third of the rate. */
+#include <stddef.h>
+
 #include "fx.h"
 #include "g8math.h"
 
@@ -26,7 +28,7 @@ static const float DIFF_G[4] = {0.7f, 0.68f, 0.65f, 0.62f};
 
 static const uint16_t DIFF_OFF[8] = {0, 142, 521, 628, 905, 1056, 1409, 1522};   /* where each sits in diff */
 
-static float allpass(g8_space *s, int k, float x)
+G8_INLINE float allpass(g8_space *s, int k, float x)
 {
     float *b = &s->diff[DIFF_OFF[k] + s->diff_i[k]], d = *b, v;
     v = x - DIFF_G[k & 3] * d;
@@ -49,19 +51,27 @@ static void space_set(g8_space *s, float size, float damping, float sr)
     }
 }
 
-/* octave up: two crossfaded taps sweeping through a short line, sin^2 windows that sum to one */
-static float octave_up(g8_space *s, int ch, float x)
+G8_INLINE int16_t space_to16(float x)
 {
-    const float win = (float)G8_OCT_SIZE * 0.5f;
-    float *b = s->oct[ch], d = s->oct_d, d2 = d + win * 0.5f >= win ? d - win * 0.5f : d + win * 0.5f, wa, wb;
-    uint32_t w = s->oct_w, m = G8_OCT_SIZE - 1u;
-    b[w & m] = x;
-    wa = g8_sin_turns(d / win * 0.5f);
-    wb = g8_sin_turns(d2 / win * 0.5f);
-    return b[(w - (uint32_t)d - 1u) & m] * wa * wa + b[(w - (uint32_t)d2 - 1u) & m] * wb * wb;
+    float y = x * G8_SPACE_SCALE;
+    return (int16_t)(y > 32767.0f ? 32767 : y < -32767.0f ? -32767 : (int32_t)y);
 }
 
-static void space_run(g8_space *s, float *l, float *r, uint32_t n, float sr, float shimmer)
+/* octave up: two crossfaded taps sweeping through a short line, sin^2 windows that sum to one */
+G8_INLINE float octave_up(g8_space *s, int ch, float x)
+{
+    const float win = (float)G8_OCT_SIZE * 0.5f;
+    int16_t *b = s->oct[ch];
+    float d = s->oct_d, d2 = d + win * 0.5f >= win ? d - win * 0.5f : d + win * 0.5f, wa, wb;
+    uint32_t w = s->oct_w, m = G8_OCT_SIZE - 1u;
+    b[w & m] = space_to16(x);
+    wa = g8_sin_turns(d / win * 0.5f);
+    wb = g8_sin_turns(d2 / win * 0.5f);
+    return ((float)b[(w - (uint32_t)d - 1u) & m] * wa * wa + (float)b[(w - (uint32_t)d2 - 1u) & m] * wb * wb) *
+           (1.0f / G8_SPACE_SCALE);
+}
+
+G8_HOT static void space_run(g8_space *s, float *l, float *r, uint32_t n, float sr, float shimmer)
 {
     float off0[G8_FDN_N], off1[G8_FDN_N], v[G8_FDN_N], inv = 1.0f / (float)n, amt = shimmer * 0.55f;
     uint32_t i, w = s->w, pw = s->pw;
@@ -95,8 +105,8 @@ static void space_run(g8_space *s, float *l, float *r, uint32_t n, float sr, flo
             float rp = (float)w - (off0[k] + (off1[k] - off0[k]) * t), fr, d, x0;
             int32_t i0 = g8_floor_i(rp);
             fr = rp - (float)i0;
-            x0 = s->line[k][(uint32_t)i0 & FDN_MASK];
-            d = x0 + (s->line[k][(uint32_t)(i0 + 1) & FDN_MASK] - x0) * fr;
+            x0 = (float)s->line[k][(uint32_t)i0 & FDN_MASK];
+            d = (x0 + ((float)s->line[k][(uint32_t)(i0 + 1) & FDN_MASK] - x0) * fr) * (1.0f / G8_SPACE_SCALE);
             s->lp[k] = d + (s->lp[k] - d) * damp;
             v[k] = s->lp[k] * s->g[k];
             outl += v[k] * OUT_L[k];
@@ -111,7 +121,7 @@ static void space_run(g8_space *s, float *l, float *r, uint32_t n, float sr, flo
                 }
         wi = w & FDN_MASK;
         for (k = 0; k < G8_FDN_N; k++)
-            s->line[k][wi] = v[k] * 0.35355339f + ((k & 1) ? xr : xl) * 0.4f;
+            s->line[k][wi] = space_to16(v[k] * 0.35355339f + ((k & 1) ? xr : xl) * 0.4f);
         w++;
         l[i] = outl * 0.32f;
         r[i] = outr * 0.32f;
@@ -140,14 +150,14 @@ static void space_run(g8_space *s, float *l, float *r, uint32_t n, float sr, flo
 
 /* ----------------------------------------------------------------- chorus --- */
 
-static float chorus_read(const float *b, float pos)
+G8_INLINE float chorus_read(const float *b, float pos)
 {
     int32_t i0 = g8_floor_i(pos);
     float fr = pos - (float)i0, a = b[(uint32_t)i0 & (G8_CHORUS_SIZE - 1u)];
     return a + (b[(uint32_t)(i0 + 1) & (G8_CHORUS_SIZE - 1u)] - a) * fr;
 }
 
-static void chorus_run(g8_chorus *c, float *l, float *r, uint32_t n, float sr, float rate_h, float depth_h)
+G8_HOT static void chorus_run(g8_chorus *c, float *l, float *r, uint32_t n, float sr, float rate_h, float depth_h)
 {
     float rate = 0.1f + rate_h * 1.4f, depth = (1.0f + depth_h * 7.0f) * 0.001f * sr, base = 0.012f * sr;
     float inc = rate / sr, ph = c->ph;
@@ -178,14 +188,14 @@ static void chorus_run(g8_chorus *c, float *l, float *r, uint32_t n, float sr, f
 #define DELAY_SCALE 16384.0f
 #define DELAY_MASK (G8_DELAY_SIZE - 1u)
 
-static int16_t to16(float x)
+G8_INLINE int16_t to16(float x)
 {
     float y = x * DELAY_SCALE;
     return (int16_t)(y > 32767.0f ? 32767 : y < -32767.0f ? -32767 : (int32_t)y);
 }
 
 /* the line at full-rate distance pos behind the head (pos >= 0), interpolated between its kept samples */
-static float delay_read(const int16_t *b, uint32_t w, float back)
+G8_INLINE float delay_read(const int16_t *b, uint32_t w, float back)
 {
     float p = ((float)(w / G8_DELAY_DEC) - back * (1.0f / G8_DELAY_DEC)), fr, a;
     int32_t i0 = g8_floor_i(p);
@@ -194,7 +204,7 @@ static float delay_read(const int16_t *b, uint32_t w, float back)
     return (a + ((float)b[(uint32_t)(i0 + 1) % G8_DELAY_SIZE] - a) * fr) * (1.0f / DELAY_SCALE);
 }
 
-static void delay_run(g8_delay *d, float *l, float *r, uint32_t n, float sr, float tempo, float beats, float fb)
+G8_HOT static void delay_run(g8_delay *d, float *l, float *r, uint32_t n, float sr, float tempo, float beats, float fb)
 {
     float target = beats * 60.0f * sr / tempo, maxd = (float)((G8_DELAY_SIZE - 8) * G8_DELAY_DEC);
     float lpc = 0.08f + 0.35f * 0.5f, wow_inc = 0.43f / sr, flut_inc = 5.7f / sr;
@@ -252,12 +262,16 @@ static void zero(void *p, uint32_t n)
         *u++ = 0;
 }
 
+static void sends_clear(g8_work *w, uint32_t n);
+
 void g8_fx_silence(g8_work *w)
 {
     int b;
     zero(&w->space, sizeof w->space);
     zero(&w->chorus, sizeof w->chorus);
     zero(&w->delay, sizeof w->delay);
+    sends_clear(w, G8_BLOCK_MAX);
+    w->fx_n = 0;
     w->space.k_size = -1.0f;
     for (b = 0; b < G8_NBUS; b++)
         w->idle[b] = REST_BLOCKS;
@@ -265,34 +279,38 @@ void g8_fx_silence(g8_work *w)
 
 void g8_work_init(g8_work *w)
 {
-    zero(w, sizeof *w);
+    /* everything after what the app set, which init keeps */
+    zero(&w->prof, (uint32_t)(sizeof *w - offsetof(g8_work, prof)));
     g8_fx_silence(w);
 }
 
-void g8_fx_run(g8_work *w, float *l, float *r, uint32_t n, float sr, float tempo)
+/* the buses on the sends in, with their parameters; what they give back added to l and r */
+static void buses_run(g8_work *w, float (*in)[2][G8_BLOCK_MAX], float (*bp)[G8_BUS_PARAMS],
+                      const uint8_t (*have)[G8_BUS_PARAMS], const uint8_t *sent, float *l, float *r, uint32_t n,
+                      float sr, float tempo)
 {
-    int b, k;
+    int b;
     uint32_t i;
     for (b = 0; b < G8_NBUS; b++) {
-        float *bl = w->bus[b][0], *br = w->bus[b][1], *p = w->bp[b];
-        if (w->sent[b])
+        float *bl = in[b][0], *br = in[b][1], *p = bp[b];
+        if (sent[b])
             w->idle[b] = 0;
         else if (w->idle[b] < REST_BLOCKS)
             w->idle[b]++;
         if (w->idle[b] < REST_BLOCKS) {
             switch (b) {
             case G8_BUS_SPACE:
-                space_set(&w->space, w->have[b][G8_SPACE_SIZE] ? p[G8_SPACE_SIZE] : 0.7f,
-                          w->have[b][G8_SPACE_DAMP] ? p[G8_SPACE_DAMP] : 0.4f, sr);
-                space_run(&w->space, bl, br, n, sr, w->have[b][G8_SPACE_SHIMMER] ? p[G8_SPACE_SHIMMER] : 0.0f);
+                space_set(&w->space, have[b][G8_SPACE_SIZE] ? p[G8_SPACE_SIZE] : 0.7f,
+                          have[b][G8_SPACE_DAMP] ? p[G8_SPACE_DAMP] : 0.4f, sr);
+                G8_FAR(space_run)(&w->space, bl, br, n, sr, have[b][G8_SPACE_SHIMMER] ? p[G8_SPACE_SHIMMER] : 0.0f);
                 break;
             case G8_BUS_CHORUS:
-                chorus_run(&w->chorus, bl, br, n, sr, w->have[b][G8_CHORUS_RATE] ? p[G8_CHORUS_RATE] : 0.35f,
-                           w->have[b][G8_CHORUS_DEPTH] ? p[G8_CHORUS_DEPTH] : 0.5f);
+                G8_FAR(chorus_run)(&w->chorus, bl, br, n, sr, have[b][G8_CHORUS_RATE] ? p[G8_CHORUS_RATE] : 0.35f,
+                                   have[b][G8_CHORUS_DEPTH] ? p[G8_CHORUS_DEPTH] : 0.5f);
                 break;
             case G8_BUS_DELAY:
-                delay_run(&w->delay, bl, br, n, sr, tempo, w->have[b][G8_DELAY_BEATS] ? p[G8_DELAY_BEATS] : 1.0f,
-                          w->have[b][G8_DELAY_FEEDBACK] ? p[G8_DELAY_FEEDBACK] : 0.55f);
+                G8_FAR(delay_run)(&w->delay, bl, br, n, sr, tempo, have[b][G8_DELAY_BEATS] ? p[G8_DELAY_BEATS] : 1.0f,
+                                  have[b][G8_DELAY_FEEDBACK] ? p[G8_DELAY_FEEDBACK] : 0.55f);
                 break;
             }
             for (i = 0; i < n; i++) {
@@ -300,10 +318,66 @@ void g8_fx_run(g8_work *w, float *l, float *r, uint32_t n, float sr, float tempo
                 r[i] += br[i];
             }
         }
+    }
+}
+
+/* this block's sends cleared, for the next */
+static void sends_clear(g8_work *w, uint32_t n)
+{
+    int b, k;
+    uint32_t i;
+    for (b = 0; b < G8_NBUS; b++) {
         for (i = 0; i < n; i++)
-            bl[i] = br[i] = 0.0f;
+            w->bus[b][0][i] = w->bus[b][1][i] = 0.0f;
         w->sent[b] = 0;
         for (k = 0; k < G8_BUS_PARAMS; k++)
             w->have[b][k] = 0;
     }
+}
+
+void g8_fx_run(g8_work *w, float *l, float *r, uint32_t n, float sr, float tempo)
+{
+    buses_run(w, w->bus, w->bp, (const uint8_t (*)[G8_BUS_PARAMS])w->have, w->sent, l, r, n, sr, tempo);
+    sends_clear(w, n);
+}
+
+void g8_fx_job(g8_work *w)
+{
+    uint32_t i, t = g8_prof_now(w);
+    for (i = 0; i < w->fx_n; i++)
+        w->fx_out[0][i] = w->fx_out[1][i] = 0.0f;
+    if (w->fx_n)
+        buses_run(w, w->fx_in, w->fx_bp, (const uint8_t (*)[G8_BUS_PARAMS])w->fx_have, w->fx_sent, w->fx_out[0],
+                  w->fx_out[1], w->fx_n, w->fx_sr, w->fx_tempo);
+    g8_prof_mark(w, G8_PROF_BUSES, &t);
+}
+
+void g8_fx_begin(g8_work *w) { w->fx_handed = (uint8_t)(w->cpu2_run && w->fx_n && w->cpu2_run()); }
+
+void g8_fx_end(g8_work *w, float *l, float *r, uint32_t n, float sr, float tempo)
+{
+    int b, k;
+    uint32_t i;
+    if (!w->fx_handed || !w->cpu2_wait || w->cpu2_wait() != 0)
+        g8_fx_job(w);
+    w->fx_handed = 0;
+    for (i = 0; i < w->fx_n && i < n; i++) {
+        l[i] += w->fx_out[0][i];
+        r[i] += w->fx_out[1][i];
+    }
+    for (b = 0; b < G8_NBUS; b++) {
+        for (i = 0; i < n; i++) {
+            w->fx_in[b][0][i] = w->bus[b][0][i];
+            w->fx_in[b][1][i] = w->bus[b][1][i];
+        }
+        for (k = 0; k < G8_BUS_PARAMS; k++) {
+            w->fx_bp[b][k] = w->bp[b][k];
+            w->fx_have[b][k] = w->have[b][k];
+        }
+        w->fx_sent[b] = w->sent[b];
+    }
+    w->fx_n = n;
+    w->fx_sr = sr;
+    w->fx_tempo = tempo;
+    sends_clear(w, n);
 }

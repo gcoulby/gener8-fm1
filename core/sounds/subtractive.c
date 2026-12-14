@@ -75,7 +75,7 @@ static void note_off(g8_voice *v)
 }
 
 /* one step of an envelope: linear attack, exponential decay and release */
-static inline float env_step(float level, uint8_t *stage, float ainc, float dc, float s, float rc)
+G8_INLINE float env_step(float level, uint8_t *stage, float ainc, float dc, float s, float rc)
 {
     switch (*stage) {
     case ATTACK:
@@ -102,7 +102,7 @@ static inline float env_step(float level, uint8_t *stage, float ainc, float dc, 
     return level;
 }
 
-static void render(g8_voice *v, const float *c, float *l, float *r, uint32_t n)
+G8_HOT static void render(g8_voice *v, const float *c, float *l, float *r, uint32_t n)
 {
     float sr = c[C_SR];
     float wob = g8_exp2(g8_sin_turns(v->s[S_LFO]) * c[C_WOB]);
