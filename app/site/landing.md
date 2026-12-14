@@ -7,14 +7,17 @@ the web app, onto the FM-1's own screen, keys and knobs.
 
 ![CHOIR on the FM-1's screen: an additive voice, two pads and a drone drifting under a shimmer, a filter and a chorus](manual/img/choir.png "CHOIR, the canvas GENER8 starts on")
 
-This is version {{VERSION}}. You install it at your own risk, and the installer can put M-VAVE's own firmware back.
+This is version {{VERSION}}. You install it at your own risk. M-Flasher's backup, or the browser installer, can put
+your old firmware back.
 
 - [Try it in the browser](emu/). Play it right here, with sound. It runs the same code as the FM-1, so you don't
   need one.
 - The [Manual](manual/) starts with a step-by-step walk through making your first patch, then covers every
   control, sound and field.
-- [Install](install/) it from Chrome or Edge, with the FM-1 connected by USB.
-- [Download {{PKG}}](firmware/{{PKG}}) to use the command-line installer: `python3 tools/fm1_install.py {{PKG}}`.
+- Install it with [M-Flasher](https://jvitkauskas.github.io/m-apps/flasher/), which we recommend. It runs on
+  Windows, macOS and Linux and saves a backup of your FM-1 first. [Download {{PKG}}](firmware/{{PKG}}) and follow
+  the [steps in the manual](manual/#s1).
+- Or [install it from the browser](install/), in Chrome or Edge, with the FM-1 connected by USB.
 - The [Source](https://github.com/gcoulby/gener8-fm1) is under MPL-2.0. It's built on fm1-base and felucca-bsp,
   which come from Felucca by Leo Kuroshita, Hügelton Instruments.
 

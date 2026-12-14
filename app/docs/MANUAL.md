@@ -37,12 +37,37 @@ control, sound and field.
 To try GENER8 first, open the **Emulator**. It runs the same code in your browser, with sound, so you can follow
 this manual without an FM-1. Play it with a mouse, a touch screen or your computer keyboard.
 
-To install it, use Chrome or Edge. Connect the FM-1 by USB, open the **Install** page and press Install. The
-browser asks once to allow MIDI, so allow it. Don't unplug the cable while it writes.
+GENER8 works on every FM-1, including the newer ones with the 0xB36014 flash chip. You install it at your own risk.
 
-From a terminal, fm1-base's installer does the same: `python3 tools/fm1_install.py gener8-VERSION.fwsc`.
+### With M-Flasher (recommended)
 
-To go back to M-VAVE's own firmware, use the installer page's last section. You install GENER8 at your own risk.
+[M-Flasher](https://jvitkauskas.github.io/m-apps/flasher/) is a free desktop app for Windows, macOS and Linux. It
+saves a full backup of your FM-1 before it writes anything, so you can always go back to the firmware you had, and
+it works even if a firmware won't start.
+
+1. Get M-Flasher from its [download page](https://jvitkauskas.github.io/m-apps/flasher/).
+2. Download [{{PKG}}](../firmware/{{PKG}}), the GENER8 package.
+3. Connect the FM-1 with a USB data cable, straight into the computer rather than through a hub, and open M-Flasher.
+4. Press **DOWNLOAD MODE**.
+5. Press **BACKUP FULL FLASH**, then **SAVE FULL BACKUP**, and keep the file.
+6. Press **FLASH FIRMWARE**, then **CHOOSE FILE**, and pick the `.fwsc` file.
+7. Press **REVIEW & FLASH**, then **WRITE … SECTORS**. It takes about ten seconds. Don't unplug the FM-1 until it
+   says it's done.
+8. Unplug the FM-1 and switch it on again. GENER8 starts on CHOIR.
+
+To go back, press **RESTORE FULL FLASH** in M-Flasher and pick your backup. Its
+[guide](https://jvitkauskas.github.io/m-apps/flasher/guide/) covers the rest. M-Flasher is a community tool, not
+part of GENER8 and not made by M-VAVE.
+
+### In the browser
+
+In Chrome or Edge, connect the FM-1 by USB, open the **Install** page and press Install. The browser asks once to
+allow MIDI, so allow it. Don't unplug the cable while it writes. To go back to M-VAVE's own firmware, use the
+installer page's last section.
+
+### From a terminal
+
+fm1-base's installer does the same as the Install page: `python3 tools/fm1_install.py {{PKG}}`.
 
 ---
 

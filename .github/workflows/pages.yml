@@ -2,7 +2,8 @@
 # GENER8-FM1's site on GitHub Pages, built from each push to main: the front page (app/site/landing.md), the manual
 # and tutorial (app/docs/MANUAL.md, its pictures from app/tests/screens.txt), the web installer with the firmware
 # package, the firmware running in the browser, and the screen reader's words. fm1-base's tools make it
-# (base/tools/make_site.py); everything they fetch is pinned in base/tools/toolchain.lock.
+# (base/tools/make_site.py), then tools/site_theme.py gives it GENER8's dark look and the manual its sidebar;
+# everything they fetch is pinned in base/tools/toolchain.lock.
 #
 # The repository's Pages source must be GitHub Actions (Settings, Pages, Build and deployment).
 #
@@ -73,6 +74,7 @@ jobs:
           ./build.sh --release "$VERSION"
           ./build.sh --web --release "$VERSION"
           python3 base/tools/make_site.py app "app/build/gener8-$VERSION.fwsc" "$VERSION" build/site
+          python3 tools/site_theme.py build/site
 
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9   # v5.0.0
         with:
