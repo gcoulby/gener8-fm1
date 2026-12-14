@@ -11,7 +11,13 @@ include = ["../core"]          # the engine core (core/: plain C99, no FM-1)
 o2 = ["../core/*.c", "../core/fields/*.c", "../core/sounds/*.c"]           # the engine at -O2, compiled apart
 o2_include = ["g8_hot.h"]      # before each engine unit: its per-sample DSP in RAM code
 words = "words.tsv"
-# the site
+# the site, and firmware.json for firmware hubs
+author = "Graham Coulby"
+description = "GENER8 is generative music for the M-VAVE FM-1, where layout is the patch. Instruments float on a master canvas; fields of colour play them (20 generators, from Euclidean pulses and arpeggios to Life, Turing machines, change ringing and flocks), change their notes (18 transformers) and colour them (filter, reverb, shimmer, chorus, delay), and instruments set each other off with ripples. FM, subtractive, drone, pad and additive voices. 13 presets and 16 slots for your own patches."
+tags = ["generative", "ambient", "synth", "sequencer"]
+install = "https://gcoulby.github.io/gener8-fm1/install/"
+site = "https://gcoulby.github.io/gener8-fm1/"
+screenshot = "app/docs/img/choir.png"
 tagline = "generative music where layout is the patch"
 repo = "https://github.com/gcoulby/gener8-fm1"
 licence = "MPL-2.0"

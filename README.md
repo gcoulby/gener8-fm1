@@ -81,7 +81,8 @@ for each other sound it holds.
 
 ```
 core/     the engine: plain C99, no FM-1, compiled for the device and for host tests
-app/      the firmware on fm1-base: app.c, app.h, fm1.toml, words.tsv, tests/ (host simulator scripts)
+app/      the firmware on fm1-base: app.c, app.h, fm1.toml, words.tsv, tests/ (host simulator scripts),
+          docs/ (the manual and tutorial, with its screenshots), site/ (the site's front page)
 base/     fm1-base (git submodule), with felucca-bsp in base/bsp (the platform)
 tests/    host tests of the engine core (golden render hashes) and the test runner
 tools/    build helpers
@@ -114,6 +115,18 @@ tests/run_tests.sh         # host tests: the engine core, then the app in the si
 `GOLDEN_UPDATE=1 tests/run_tests.sh` rewrites `tests/golden.txt`, only after an intended change of the sound.
 
 Run the package in [fm1-emu](https://github.com/joakimeriksson/fm1-emu) before any hardware.
+
+## Site
+
+The site, at https://gcoulby.github.io/gener8-fm1/, has the manual (a tutorial, then every control, sound and field),
+the web installer, the firmware running in the browser and the package. `.github/workflows/pages.yml` builds it on
+every push to main with fm1-base's tools (`base/tools/make_site.py`) and deploys it to GitHub Pages; the repository's
+Pages source must be GitHub Actions. Its version comes from the newest `vX.Y` tag: the tag itself on a tagged commit,
+else that version with `-devN`.
+
+The manual is `app/docs/MANUAL.md` and the front page `app/site/landing.md`. The manual's screenshots come from the
+host simulator (`app/tests/screens.txt`), which also runs them as a test. After a change to the screen, make them
+again with `tools/shots.sh`.
 
 ## Credits
 

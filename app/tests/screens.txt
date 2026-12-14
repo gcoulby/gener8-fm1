@@ -1,0 +1,142 @@
+# The manual's screenshots (app/docs/img) and a test of the walk-through it describes: ./build.sh --host, then
+#   app/build/host/gener8_host app/tests/screens.txt app/docs/img
+# CHOIR as it starts: the screen the manual names the parts of
+wait 600
+wait 6000
+expect preset 0
+shot choir.png
+# 1. INIT, one turn of PRESETS back from CHOIR: one FM instrument in the middle of the master, silent
+turn PRESET -1
+wait 300
+wait 2500
+expect preset 12
+expect sounds 1
+key 7 down 100
+wait 40
+key 7 up
+wait 250
+shot tut-init.png
+# 2. GLO held, ALGORITHM turned once: the instrument's voice becomes SUB
+press GLO
+turn ALGO 1
+wait 100
+shot tut-voice.png
+release GLO
+wait 1400
+# 3. GLO tapped: inside the instrument, its own canvas, a map with the pitch up the screen
+tap GLO
+wait 30
+expect view 1
+shot tut-inside.png
+# 4. ARP: no generator yet, so its + slot; GLO held and ALGORITHM make a PULSE, which plays the SUB
+tap ARP
+wait 30
+press GLO
+turn ALGO 1
+wait 100
+release GLO
+wait 30
+expect mode 3
+wait 4000
+expect fields 2
+shot tut-pulse.png
+# 5. EDIT: the pulse's own values, HITS and LENGTH
+tap EDIT
+wait 30
+turn K1 6
+wait 50
+wait 2000
+shot tut-edit.png
+# 6. HOME, SELECT to the SUB, K2 moves it up the map: it plays higher
+tap HOME
+wait 30
+turn SELECT 1
+wait 30
+turn K2 12
+wait 50
+wait 2000
+shot tut-move.png
+# 7. FX: + makes a FILTER on this instrument alone
+tap FX
+wait 30
+press GLO
+turn ALGO 1
+wait 100
+release GLO
+wait 30
+turn K1 -10
+wait 50
+wait 2000
+shot tut-filter.png
+# 8. GLO again: back on the master. HOME, SELECT to its + slot, GLO held and ALGORITHM four detents: a PAD
+tap GLO
+wait 30
+expect view 0
+tap HOME
+wait 30
+turn SELECT 1
+wait 30
+press GLO
+turn ALGO 4
+wait 100
+release GLO
+wait 30
+turn K1 30
+wait 50
+turn K2 12
+wait 50
+wait 3000
+expect sounds 2
+shot tut-second.png
+# 9. LFO: the pad's motion, an orbit
+tap LFO
+wait 30
+turn K1 1
+wait 50
+turn K3 8
+wait 50
+wait 2000
+shot tut-motion.png
+# 10. FX on the master: + makes a FILTER, then a REVERB, for every instrument inside it
+tap FX
+wait 30
+press GLO
+turn ALGO 2
+wait 100
+release GLO
+wait 30
+wait 3000
+shot tut-reverb.png
+# 11. SAVE: into the first empty slot, USER 1
+tap SAVE
+wait 200
+expect saved 1
+shot tut-saved.png
+# The presets, on HOME: a turn of PRESETS from USER 1 comes round to CHOIR, then the rest in order
+tap HOME
+wait 30
+turn PRESET 2
+wait 300
+wait 6000
+expect preset 1
+shot preset-ambient.png
+turn PRESET 3
+wait 300
+wait 4000
+expect preset 4
+shot preset-cells.png
+turn PRESET 4
+wait 300
+wait 4000
+expect preset 8
+shot preset-pegs.png
+turn PRESET 1
+wait 300
+wait 4000
+expect preset 9
+shot preset-belfry.png
+turn PRESET 2
+wait 300
+wait 4000
+expect preset 11
+shot preset-signal.png
