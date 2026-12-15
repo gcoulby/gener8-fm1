@@ -97,6 +97,22 @@ git clone --recursive https://github.com/gcoulby/gener8-fm1
 
 or, in a clone made without them, `git submodule update --init --recursive`.
 
+## Install
+
+Download `gener8-X.Y.fwsc` from the [latest release](https://github.com/gcoulby/gener8-fm1/releases/latest) and
+install it with [M-Flasher](https://jvitkauskas.github.io/m-apps/flasher/) (Windows, macOS, Linux), which saves a
+backup of the FM-1 first, or from Chrome or Edge on the [Install page](https://gcoulby.github.io/gener8-fm1/install/).
+The [manual](https://gcoulby.github.io/gener8-fm1/manual/) has the steps. You install it at your own risk.
+
+- It runs on every FM-1, including the newer units with the 0xB36014 flash chip.
+- Its package identity is `FM-1_83XXYYZZ` (0.1 is `FM-1_83000100`), and the package carries fm1-base's update
+  loader, so you can install another firmware over it, or M-VAVE's own (the Install page's last section).
+- Back up first. GENER8 keeps its settings at 0xFC000 and its saved patches in the flash from 0x97000 to 0xCEFFF,
+  where other firmwares may keep their own projects: installing it can lose them. It doesn't read other firmwares'
+  projects, and they may not read its patches.
+- Releases are built and signed on GitHub from their tag (`.github/workflows/release.yml`, the shared FM-1 builder),
+  so the FM-1 Firmware Hub shows them as built from source.
+
 ## Build
 
 Needs Linux x86-64 (WSL2 works), Python 3 with Pillow and fontTools, a C compiler, and:
@@ -119,14 +135,24 @@ Run the package in [fm1-emu](https://github.com/joakimeriksson/fm1-emu) before a
 ## Site
 
 The site, at https://gcoulby.github.io/gener8-fm1/, has the manual (a tutorial, then every control, sound and field),
-the web installer, the firmware running in the browser and the package. `.github/workflows/pages.yml` builds it on
-every push to main with fm1-base's tools (`base/tools/make_site.py`), gives it GENER8's dark look and the manual a
-sidebar (`tools/site_theme.py`), and deploys it to GitHub Pages; the repository's Pages source must be GitHub Actions.
-Its version comes from the newest `vX.Y` tag: the tag itself on a tagged commit, else that version with `-devN`.
+the web installer, the firmware running in the browser and the package. `.github/workflows/pages.yml` builds it with
+fm1-base's tools (`base/tools/make_site.py`), gives it GENER8's dark look and the manual a sidebar
+(`tools/site_theme.py`), and deploys it to GitHub Pages; the repository's Pages source must be GitHub Actions. It runs
+on every push to main and after every release. With a release published, the site is the latest release's: built from
+its tag, with the release's own signed package in the installer and the download, and the emulator compiled from the
+same source. Before the first release it is built from main, versioned from the newest `vX.Y` tag (that version with
+`-devN` after it).
 
 The manual is `app/docs/MANUAL.md` and the front page `app/site/landing.md`. The manual's screenshots come from the
 host simulator (`app/tests/screens.txt`), which also runs them as a test. After a change to the screen, make them
 again with `tools/shots.sh`.
+
+## Releases
+
+Push a tag `vX.Y` (`git tag v0.2 && git push origin v0.2`; `v0.2-beta` makes a prerelease).
+`.github/workflows/release.yml` builds `gener8-X.Y.fwsc`, the app and `gener8-X.Y.rfm1` (for RemoteFM1) on GitHub with
+the shared FM-1 builder (`zvenson/fm1-build@v1`), runs the tests, signs the files' build provenance, publishes the
+release with `firmware.json`, and rebuilds the site from it. `fmhub.json` is the FM-1 Firmware Hub's card.
 
 ## Credits
 

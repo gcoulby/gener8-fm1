@@ -1,0 +1,11 @@
+{
+  "what": "Generative music where layout is the patch. Instruments float on a canvas; fields of colour play them, change their notes and colour their sound, and instruments set each other off with ripples. FM, subtractive, drone, pad and additive voices, 13 presets and 16 slots for your own patches.",
+  "author": "Graham Coulby",
+  "kinds": [
+    "synth"
+  ],
+  "play": "https://gcoulby.github.io/gener8-fm1/emu/",
+  "cheat": "https://gcoulby.github.io/gener8-fm1/manual/",
+  "image": "app/docs/img/choir.png",
+  "color": "#F0A830"
+}
