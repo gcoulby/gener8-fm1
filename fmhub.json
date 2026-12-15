@@ -7,5 +7,6 @@
   "play": "https://gcoulby.github.io/gener8-fm1/emu/",
   "cheat": "https://gcoulby.github.io/gener8-fm1/manual/",
   "image": "app/docs/img/choir.png",
-  "color": "#F0A830"
+  "color": "#F0A830",
+  "verify": "hub-c9b2ec88"
 }
