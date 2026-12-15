@@ -140,10 +140,11 @@ the firmware running in the browser and the package, and sends installs to The F
 `.github/workflows/pages.yml` builds it with fm1-base's tools (`base/tools/make_site.py`), gives it GENER8's dark
 look and the manual a sidebar (`tools/site_theme.py`, which also replaces fm1-base's installer page with one that
 explains M-Flasher and the hub), and deploys it to GitHub Pages; the repository's Pages source must be GitHub
-Actions. It runs on every push to main and after every release. With a release published, the site is the latest
-release's: built from its tag, with the release's own signed package as the download, and the emulator compiled from
-the same source. Before the first release it is built from main, versioned from the newest `vX.Y` tag (that version
-with `-devN` after it).
+Actions. It runs on every push to main and after every release. With a release published, its firmware is the latest
+release's: the emulator is compiled from the release's tag and the download is the release's own signed package,
+while the pages (the theme, the front page and the manual) come from main, so changes to them go live with the push.
+Before the first release it is built from main, versioned from the newest `vX.Y` tag (that version with `-devN` after
+it).
 
 The manual is `app/docs/MANUAL.md` and the front page `app/site/landing.md`. The manual's screenshots come from the
 host simulator (`app/tests/screens.txt`), which also runs them as a test. After a change to the screen, make them

@@ -1,17 +1,19 @@
 # SPDX-License-Identifier: MPL-2.0
 # GENER8-FM1's site on GitHub Pages, built from each push to main: the front page (app/site/landing.md), the manual
-# and tutorial (app/docs/MANUAL.md, its pictures from app/tests/screens.txt), the web installer with the firmware
-# package, the firmware running in the browser, and the screen reader's words. fm1-base's tools make it
-# (base/tools/make_site.py), then tools/site_theme.py gives it GENER8's dark look and the manual its sidebar;
-# everything they fetch is pinned in base/tools/toolchain.lock.
+# and tutorial (app/docs/MANUAL.md, its pictures from app/tests/screens.txt), the Install page, the firmware package,
+# the firmware running in the browser, and the screen reader's words. fm1-base's tools make it
+# (base/tools/make_site.py), then tools/site_theme.py gives it GENER8's dark look, the manual its sidebar and the
+# Install page (M-Flasher and The Firmware Hub: the site has no installer of its own); everything they fetch is
+# pinned in base/tools/toolchain.lock.
 #
 # The repository's Pages source must be GitHub Actions (Settings, Pages, Build and deployment).
 #
-# With a published release, the site is that release's: it is built from the release's tag (the manual, the
-# emulator), and the installer and the download are the release's own package, built and signed on GitHub by
-# release.yml (which runs this workflow when it publishes one). Before the first release it is built from main, its
-# version from the newest tag vX.Y[.Z] reachable from the commit (that version with -devN after it; 0.0-devN with no
-# tag yet).
+# With a published release, the firmware on the site is that release's: the emulator is built from the release's
+# tag, and the download is the release's own package, built and signed on GitHub by release.yml (which runs this
+# workflow when it publishes one). The pages themselves (tools/, app/site/, app/docs/: the theme, the front page, the
+# manual and its pictures) are main's, so a change to them goes live with the push. Before the first release
+# everything is built from main, its version from the newest tag vX.Y[.Z] reachable from the commit (that version
+# with -devN after it; 0.0-devN with no tag yet).
 name: Site
 
 on:
@@ -63,6 +65,7 @@ jobs:
           if tag=$(gh release view --json tagName --jq .tagName 2>/dev/null); then
             git checkout -q "$tag"
             git submodule update -q --init --recursive
+            git checkout -q "$GITHUB_SHA" -- tools app/site app/docs   # the pages: main's
             gh release download "$tag" --pattern 'gener8-*.fwsc' --dir app/build
             echo "RELEASE=$tag" >> "$GITHUB_ENV"
             echo "release $tag: $(ls app/build/gener8-*.fwsc)"
