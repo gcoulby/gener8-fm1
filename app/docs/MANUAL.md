@@ -59,15 +59,11 @@ To go back, press **RESTORE FULL FLASH** in M-Flasher and pick your backup. Its
 [guide](https://jvitkauskas.github.io/m-apps/flasher/guide/) covers the rest. M-Flasher is a community tool, not
 part of GENER8 and not made by M-VAVE.
 
-### In the browser
+### From The Firmware Hub
 
-In Chrome or Edge, connect the FM-1 by USB, open the **Install** page and press Install. The browser asks once to
-allow MIDI, so allow it. Don't unplug the cable while it writes. To go back to M-VAVE's own firmware, use the
-installer page's last section.
-
-### From a terminal
-
-fm1-base's installer does the same as the Install page: `python3 tools/fm1_install.py {{PKG}}`.
+[The Firmware Hub](https://thefirmwarehub.com/#fw-gener8) installs GENER8 from the browser, in Chrome or Edge. Connect the FM-1 by USB, press
+**Connect FM-1**, then **Install** on GENER8's card. The browser asks once to allow MIDI, so allow it. Don't unplug
+the cable while it writes. The hub can also put M-VAVE's own firmware back.
 
 ---
 

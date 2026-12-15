@@ -11,12 +11,19 @@
 - {{VERSION}} and {{PKG}} in the manual become the version and the package's file name, as make_site.py does for
   the front page. They are read from firmware/gener8-VERSION.fwsc.
 
-The installer and the emulator already have a dark palette behind data-theme="dark". This turns it on and gives it
-GENER8's colours."""
+- GENER8 is installed from The Firmware Hub or with M-Flasher, never from this site: install/ becomes a page that
+  explains both, with a link to each, and m-bootloader, which only fm1-base's installer offered, goes.
+
+The emulator already has a dark palette behind data-theme="dark". This turns it on and gives it GENER8's
+colours."""
 import html
 import re
 import sys
 from pathlib import Path
+
+# GENER8 on The Firmware Hub, which installs it
+HUB = "https://thefirmwarehub.com/#fw-gener8"
+MFLASHER = "https://jvitkauskas.github.io/m-apps/flasher/"
 
 # the manual's sidebar groups: a heading, then the section number it starts at
 GROUPS = [("Start here", 1), ("Making patches", 4), ("Reference", 8), ("Help", 16)]
@@ -118,11 +125,59 @@ main > h2:first-of-type { margin-top: 2rem; }
 @media (max-width: 600px) { .site nav { display: none; } }
 """
 
-INSTALL_CSS = """
-:root[data-theme="dark"] {""" + PALETTE + """
-  --bg: var(--g-bg); --fg: var(--g-ink); --dim: var(--g-muted); --accent: var(--g-gen); --on-accent: var(--g-bg);
-  --bad: var(--g-warn); --focus: var(--g-map);
-}
+INSTALL = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install GENER8</title>
+<link rel="stylesheet" href="../fonts/fonts.css">
+<style>
+:root {{{PALETTE}}}
+body {{ background: var(--g-bg); color: var(--g-ink); font: 1.1rem/1.6 "Barlow", system-ui, sans-serif;
+  margin: 0 auto; max-width: 42rem; padding: 2rem 1.2rem 4rem; }}
+h1, h2 {{ font-family: "Barlow Semi Condensed", "Barlow", system-ui, sans-serif; line-height: 1.2; }}
+h1 {{ color: var(--g-gen); font-size: 2.2rem; margin: 0 0 .5rem; }}
+h2 {{ font-size: 1.45rem; margin: 2.4rem 0 .4rem; }}
+a {{ color: var(--g-gen); }}
+.back {{ color: var(--g-muted); font-size: .95rem; }}
+.go {{ display: inline-block; margin: .6rem 0; padding: .55rem 1.1rem; border-radius: .4rem; background: var(--g-gen);
+  color: var(--g-bg); font-weight: 600; text-decoration: none; }}
+.go:hover {{ filter: brightness(1.1); }}
+.note {{ color: var(--g-muted); }}
+li {{ margin: .25rem 0; }}
+</style>
+</head>
+<body>
+<p><a class="back" href="../">&larr; GENER8</a></p>
+<h1>Install GENER8</h1>
+<p>There are two ways to put GENER8 on your FM-1. Both work on every FM-1, and both can put your old firmware back.
+You install it at your own risk.</p>
+
+<h2>With M-Flasher (recommended)</h2>
+<p>M-Flasher is a free desktop app for Windows, macOS and Linux. It saves a full backup of your FM-1 before it writes
+anything, so you can always go back to the firmware you had, and it works even if a firmware won't start.</p>
+<ol>
+<li>Get M-Flasher from its download page and install it.</li>
+<li>Download <a href="../firmware/@PKG@">@PKG@</a>, the GENER8 package.</li>
+<li>Follow the <a href="../manual/#s1">steps in the manual</a>: back up first, then flash the package.</li>
+</ol>
+<a class="go" href="{MFLASHER}">Get M-Flasher</a>
+
+<h2>From The Firmware Hub</h2>
+<p>The Firmware Hub installs GENER8 straight from the browser, in Chrome or Edge, with nothing to download.</p>
+<ol>
+<li>Connect the FM-1 to the computer with a USB data cable.</li>
+<li>Open GENER8 on the hub and press <strong>Connect FM-1</strong>. The browser asks once to allow MIDI, so allow
+it.</li>
+<li>Press <strong>Install</strong> on GENER8's card, and don't unplug the cable while it writes.</li>
+</ol>
+<p class="note">The hub can also put M-VAVE's own firmware back.</p>
+<a class="go" href="{HUB}">GENER8 on The Firmware Hub</a>
+
+<p class="note">M-Flasher and The Firmware Hub are community projects, not part of GENER8 and not made by M-VAVE.</p>
+</body>
+</html>
 """
 
 EMU_CSS = """
@@ -214,6 +269,10 @@ def main(site):
     pkg = pkgs[0].name
     version = pkg[len("gener8-"):-len(".fwsc")]
 
+    (site / "install" / "index.html").write_text(INSTALL.replace("@PKG@", pkg), encoding="utf-8")
+    for p in (site / "firmware").glob("m-bootloader*"):
+        p.unlink()
+
     p = site / "index.html"
     t = p.read_text(encoding="utf-8")
     p.write_text(style(dark(t, p), PAGE_CSS + HOME_CSS, p, "fonts/fonts.css"), encoding="utf-8")
@@ -223,13 +282,12 @@ def main(site):
     t = sidebar(style(dark(t, p), PAGE_CSS + MANUAL_CSS, p, "../fonts/fonts.css"), p)
     p.write_text(t, encoding="utf-8")
 
-    for p, css in ((site / "install" / "index.html", INSTALL_CSS), (site / "emu" / "index.html", EMU_CSS),
-                   (site / "emu" / "live.html", EMU_CSS)):
+    for p, css in ((site / "emu" / "index.html", EMU_CSS), (site / "emu" / "live.html", EMU_CSS)):
         if p.exists():
             t = p.read_text(encoding="utf-8")
             t = re.sub(r"<html([^>]*?)\s+data-theme=\"[a-z]+\"", r"<html\1", t)
             p.write_text(style(dark(t, p), css, p), encoding="utf-8")
-    print(f"site_theme: {site}: dark, the manual's sidebar ({version}, {pkg})")
+    print(f"site_theme: {site}: dark, the manual's sidebar, install/ explains M-Flasher and the hub ({version}, {pkg})")
 
 
 if __name__ == "__main__":
